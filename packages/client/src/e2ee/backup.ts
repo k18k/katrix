@@ -5,6 +5,7 @@ import type { E2EEProtocol } from "../protocol/protocol.ts";
 import type { Store } from "../storage/store.ts";
 import { describeError, type Logger } from "../util/logger.ts";
 import { Mutex } from "../util/mutex.ts";
+import { withoutTrailing } from "../util/text.ts";
 import {
   constantTimeEqual,
   decodeBase64,
@@ -24,6 +25,11 @@ import type { CrossSigning } from "./cross-signing.ts";
 import type { DeviceTracker } from "./devices.ts";
 import { MEGOLM_ALGORITHM, verifyObject } from "./keys.ts";
 import type { SecretBox } from "./secret-box.ts";
+
+// https://github.com/k18k/katrix/issues/149 (ReDoS, CWE-1333): the padding was removed with /=+$/, which takes quadratic
+// time on a long run of "=" that is not at the end; a homeserver could block the client with such a key.
+/** The backup's public key as the server gave it, without Base64 padding. */
+const unpadded = (publicKey: string | undefined) => (publicKey === undefined ? undefined : withoutTrailing(publicKey, "="));
 
 export const BACKUP_ALGORITHM = "m.megolm_backup.v1.curve25519-aes-sha2";
 
@@ -205,8 +211,7 @@ export class KeyBackup {
     const info = await this.serverInfo();
     if (!info || info.algorithm !== BACKUP_ALGORITHM) throw new Error("There is no supported key backup on the server");
     const publicKey = this.primitives.x25519PublicKey(privateKey);
-    if (encodeBase64(publicKey) !== info.auth_data.public_key?.replace(/=+$/, ""))
-      throw new Error("The key does not belong to the current backup");
+    if (encodeBase64(publicKey) !== unpadded(info.auth_data.public_key)) throw new Error("The key does not belong to the current backup");
     await this.activate(info.version, publicKey, privateKey);
     return info.version;
   }
@@ -268,7 +273,7 @@ export class KeyBackup {
       if (verifyObject(this.protocol, authData, this.userId, deviceId, device.ed25519)) return true;
     }
     const active = await this.active();
-    return active?.hasPrivateKey === true && active.publicKey === info.auth_data.public_key?.replace(/=+$/, "");
+    return active?.hasPrivateKey === true && active.publicKey === unpadded(info.auth_data.public_key);
   }
 
   /**
@@ -418,7 +423,7 @@ export class KeyBackup {
     if (!info || info.algorithm !== BACKUP_ALGORITHM) return [];
     const privateKey = opts.privateKey ?? (await this.privateKey());
     if (!privateKey) throw new Error("No key backup private key: restore it from secret storage first");
-    if (encodeBase64(this.primitives.x25519PublicKey(privateKey)) !== info.auth_data.public_key?.replace(/=+$/, ""))
+    if (encodeBase64(this.primitives.x25519PublicKey(privateKey)) !== unpadded(info.auth_data.public_key))
       throw new Error("The key does not belong to the current backup");
     const query = { version: info.version };
     let rooms: Record<string, Record<string, KeyBackupData>>;
