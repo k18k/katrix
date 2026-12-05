@@ -1,7 +1,7 @@
 import { isObject, M, stringOrUndefined } from "@katrix/shared";
 import { CLUSTER_RESYNC } from "#core/cluster.ts";
 import { errors } from "#core/errors.ts";
-import { eventIdOf, finalisePdu, redactPdu, roomVersionFeatures, splitStateKey, stateKey, toClientEvent, type PDU } from "#core/events.ts";
+import { eventIdOf, finalisePdu, roomVersionFeatures, splitStateKey, stateKey, toClientEvent, type PDU } from "#core/events.ts";
 import {
   authEventKeys,
   authStateFromAuthEvents,
@@ -14,13 +14,13 @@ import {
 } from "#core/authrules.ts";
 import { resolveState, type StateIds } from "#core/stateres.ts";
 import type { Homeserver } from "#homeserver.ts";
-import type { NewRow, RowOf } from "#storage/database.ts";
-import { LruCache } from "#core/lru.ts";
+import type { RowOf } from "#storage/database.ts";
+import { RoomCaches } from "#core/rooms.cache.ts";
+import { completePartialState, findCreateEvent, PARTIAL_REJECTION } from "#core/rooms.partial.ts";
+import { storeEvent } from "#core/rooms.store.ts";
 import { createRoom } from "#core/createroom.ts";
 import type { MembershipService } from "#core/membership.ts";
 import { canPeek, filterVisible } from "#core/visibility.ts";
-
-const PARTIAL_REJECTION = "Partial state: ";
 
 export interface StoredEvent {
   pdu: PDU;
@@ -41,14 +41,14 @@ export interface EventDraft {
   redacts?: string;
 }
 
-interface Outlier {
+export interface Outlier {
   pdu: PDU;
   snapshot: number | null;
   rejected: string | null;
   softFailed: boolean;
 }
 
-interface StateBefore {
+export interface StateBefore {
   ids: StateIds;
   /** Snapshot ID when the state equals an existing snapshot (single predecessor). */
   snapshot: number | null;
@@ -91,8 +91,6 @@ export class MissingStateError extends Error {
 }
 
 const MAX_EVENT_SIZE = 65536;
-/** A full state snapshot is written after this many deltas. */
-const SNAPSHOT_INTERVAL = 64;
 
 /** Reject malformed power level content with 400 before it reaches the auth rules. */
 export function validatePowerLevelContent(content: Record<string, unknown>, creators: Set<string>) {
@@ -112,14 +110,7 @@ export const txnTokenOf = (userId: string, deviceId: string) => `${userId}|${dev
 
 export class RoomService {
   private hs: Homeserver;
-  private eventCache = new LruCache<string, StoredEvent>(20000);
-  private snapshotCache = new LruCache<number, Record<string, string>>(2000);
-  private stateCache = new Map<string, StateMap>();
-  private extremityCache = new Map<string, string[]>();
-  private outlierCache = new LruCache<string, Outlier>(5000);
-  private versions = new Map<string, string>();
-  private snapshotDepths = new LruCache<number, number>(20000);
-  private sharingCache = new Map<string, Set<string>>();
+  private readonly caches = new RoomCaches();
 
   private localClusterMarker: unknown;
 
@@ -128,34 +119,18 @@ export class RoomService {
     // With a single instance, caches can never go stale and need no invalidation on lock.
     this.localClusterMarker = singleInstance ? hs.cluster : null;
     hs.cluster.subscribe("invalidate", (msg: { from: string; rooms?: string[]; events?: string[]; sharing?: boolean }) => {
-      if (msg?.from !== hs.instanceId) this.invalidateLocal(msg);
+      if (msg?.from !== hs.instanceId) this.caches.forget(msg);
     });
-    // Invalidations may have been missed (#92): forget everything that can change.
-    hs.cluster.subscribe(CLUSTER_RESYNC, () => {
-      for (const c of [this.stateCache, this.extremityCache, this.sharingCache, this.eventCache, this.outlierCache]) c.clear();
-    });
+    hs.cluster.subscribe(CLUSTER_RESYNC, () => this.caches.forgetChangeable());
   }
 
   /** Serialise writes per room (cluster-wide) so forward extremities stay consistent. */
   async withLock<T>(roomId: string, fn: () => Promise<T>) {
     return this.hs.cluster.lock(`room:${roomId}`, async () => {
       // Another instance may have written to the room since our caches were filled.
-      if (this.hs.cluster !== this.localClusterMarker) this.invalidateLocal({ rooms: [roomId] });
+      if (this.hs.cluster !== this.localClusterMarker) this.caches.forget({ rooms: [roomId] });
       return fn();
     });
-  }
-
-  /** Drop cached data (for this instance only). */
-  private invalidateLocal(msg: { rooms?: string[]; events?: string[]; sharing?: boolean }) {
-    for (const roomId of msg.rooms ?? []) {
-      this.stateCache.delete(roomId);
-      this.extremityCache.delete(roomId);
-    }
-    for (const id of msg.events ?? []) {
-      this.eventCache.delete(id);
-      this.outlierCache.delete(id);
-    }
-    if (msg.sharing) this.sharingCache.clear();
   }
 
   /** Tell other instances to drop cached data. */
@@ -168,23 +143,20 @@ export class RoomService {
   }
 
   forgetEventCache(eventId: string) {
-    this.eventCache.delete(eventId);
+    this.caches.events.delete(eventId);
   }
 
   /** Drop all cached data for a room (after it was purged). */
   forgetRoom(roomId: string) {
-    this.versions.delete(roomId);
-    this.extremityCache.delete(roomId);
-    this.stateCache.delete(roomId);
-    this.sharingCache.clear();
+    this.caches.forgetRoom(roomId);
   }
 
   async roomVersion(roomId: string) {
-    const cached = this.versions.get(roomId);
+    const cached = this.caches.versions.get(roomId);
     if (cached) return cached;
     const room = await this.hs.db.findOne("rooms", [{ field: "room_id", value: roomId }]);
     if (!room) return null;
-    this.versions.set(roomId, room.room_version);
+    this.caches.versions.set(roomId, room.room_version);
     return room.room_version;
   }
 
@@ -199,12 +171,12 @@ export class RoomService {
   }
 
   async getEvent(eventId: string) {
-    const cached = this.eventCache.get(eventId);
+    const cached = this.caches.events.get(eventId);
     if (cached) return cached;
     const row = await this.hs.db.findOne("events", [{ field: "event_id", value: eventId }]);
     if (!row) return null;
     const stored = this.rowToStored(row);
-    this.eventCache.set(eventId, stored);
+    this.caches.events.set(eventId, stored);
     return stored;
   }
 
@@ -212,7 +184,7 @@ export class RoomService {
     const out = new Map<string, StoredEvent>();
     const missing: string[] = [];
     for (const id of eventIds) {
-      const c = this.eventCache.get(id);
+      const c = this.caches.events.get(id);
       if (c) out.set(id, c);
       else missing.push(id);
     }
@@ -222,7 +194,7 @@ export class RoomService {
       });
       for (const row of rows) {
         const stored = this.rowToStored(row);
-        this.eventCache.set(row.event_id, stored);
+        this.caches.events.set(row.event_id, stored);
         out.set(row.event_id, stored);
       }
     }
@@ -231,13 +203,13 @@ export class RoomService {
 
   async snapshotIds(snapshotId: number): Promise<Record<string, string>> {
     if (snapshotId === 0) return {};
-    const cached = this.snapshotCache.get(snapshotId);
+    const cached = this.caches.snapshots.get(snapshotId);
     if (cached) return cached;
     const row = await this.hs.db.findOne("state_snapshots", [{ field: "id", value: snapshotId }]);
     const delta = (row?.state ?? {}) as Record<string, string>;
     const state = row?.prev ? { ...(await this.snapshotIds(row.prev)), ...delta } : delta;
-    this.snapshotCache.set(snapshotId, state);
-    this.snapshotDepths.set(snapshotId, row?.depth ?? 0);
+    this.caches.snapshots.set(snapshotId, state);
+    this.caches.snapshotDepths.set(snapshotId, row?.depth ?? 0);
     return state;
   }
 
@@ -247,7 +219,7 @@ export class RoomService {
   }
 
   async currentState(roomId: string) {
-    const cached = this.stateCache.get(roomId);
+    const cached = this.caches.state.get(roomId);
     if (cached) return cached;
     const rows = await this.hs.db.findMany("current_state", { where: [{ field: "room_id", value: roomId }] });
     const events = await this.getPdus(rows.map((r) => r.event_id));
@@ -256,7 +228,7 @@ export class RoomService {
       const ev = events.get(r.event_id);
       if (ev) state.set(stateKey(r.type, r.state_key), ev);
     }
-    this.stateCache.set(roomId, state);
+    this.caches.state.set(roomId, state);
     return state;
   }
 
@@ -268,11 +240,11 @@ export class RoomService {
 
   /** Forward extremities: the latest events in the room DAG, used as prev_events of new events. */
   async extremities(roomId: string) {
-    const cached = this.extremityCache.get(roomId);
+    const cached = this.caches.extremities.get(roomId);
     if (cached) return cached;
     const rows = await this.hs.db.findMany("forward_extremities", { where: [{ field: "room_id", value: roomId }] });
     const ids = rows.map((r) => r.event_id);
-    this.extremityCache.set(roomId, ids);
+    this.caches.extremities.set(roomId, ids);
     return ids;
   }
 
@@ -281,13 +253,13 @@ export class RoomService {
   // ---------------------------------------------------------------------------
 
   async getOutlier(eventId: string) {
-    const cached = this.outlierCache.get(eventId);
+    const cached = this.caches.outliers.get(eventId);
     if (cached) return cached;
     const row = await this.hs.db.findOne("outliers", [{ field: "event_id", value: eventId }]);
     if (!row) return null;
     const pdu = row.json.room_id ? row.json : { ...row.json, room_id: row.room_id };
     const outlier: Outlier = { pdu, snapshot: row.state_snapshot, rejected: row.rejected, softFailed: !!row.soft_failed };
-    this.outlierCache.set(eventId, outlier);
+    this.caches.outliers.set(eventId, outlier);
     return outlier;
   }
 
@@ -456,7 +428,7 @@ export class RoomService {
     const createEvent = features.v12
       ? pdu.type === M.ROOM.CREATE
         ? undefined
-        : (opts.createEvent ?? (await this.createEventOf(roomId)) ?? (await this.findCreateEvent(roomId)))
+        : (opts.createEvent ?? (await this.createEventOf(roomId)) ?? (await findCreateEvent(this.hs, roomId)))
       : undefined;
     const prevIds = (pdu.prev_events ?? []).map(eventIdOf);
 
@@ -470,7 +442,7 @@ export class RoomService {
           rejected: reason,
           soft_failed: false,
         });
-        this.outlierCache.delete(eventId);
+        this.caches.outliers.delete(eventId);
         return { eventId, status: "rejected" as const, reason };
       };
       // Auth against the event's own auth events.
@@ -512,7 +484,7 @@ export class RoomService {
           rejected: reason,
           soft_failed: false,
         });
-        this.outlierCache.delete(eventId);
+        this.caches.outliers.delete(eventId);
         return { eventId, status: "rejected" as const, reason };
       };
       // Auth against the state before the event.
@@ -541,7 +513,7 @@ export class RoomService {
               });
             }),
           );
-          this.outlierCache.delete(eventId);
+          this.caches.outliers.delete(eventId);
           return { eventId, status: "soft_failed" as const };
         };
         try {
@@ -555,7 +527,7 @@ export class RoomService {
     }
     // Local events need the policy server's signature before they are stored and sent.
     if (opts.local) await this.hs.policyServers.signLocal(roomId, version, pdu);
-    return this.store(roomId, version, pdu, before, beforeMap, features, opts);
+    return storeEvent(this.hs, this.caches, { roomId, version, pdu, before, beforeMap, features, opts });
   }
 
   /**
@@ -564,484 +536,8 @@ export class RoomService {
    * remote event against its now complete state (events wrongly accepted become rejected), then
    * rebuild the room's current state. Caller holds the room lock.
    */
-  async completePartialState(roomId: string, version: string, joinEventId: string, fullBefore: StateIds, notified: Set<string>) {
-    const features = roomVersionFeatures(version);
-    const join = await this.getEvent(joinEventId);
-    if (!join) return [];
-    const createEvent = features.v12 ? await this.findCreateEvent(roomId) : undefined;
-    const writeSnapshot = (ids: StateIds) =>
-      this.hs.streams.write(async (id) => {
-        await this.hs.db.create("state_snapshots", { id, room_id: roomId, prev: null, depth: 0, state: ids });
-        this.snapshotCache.set(id, ids);
-        this.snapshotDepths.set(id, 0);
-        return id;
-      });
-    const setSnapshot = async (eventId: string, snapshot: number) => {
-      await this.hs.db.update("events", [{ field: "event_id", value: eventId }], { state_snapshot: snapshot });
-      this.eventCache.delete(eventId);
-    };
-
-    const joinKey = stateKey(M.ROOM.MEMBER, join.pdu.state_key!);
-    await setSnapshot(joinEventId, await writeSnapshot({ ...fullBefore, [joinKey]: joinEventId }));
-
-    // Everything after the join, plus events rejected against the partial state, in DAG order.
-    const later = (
-      await this.hs.db.findMany("events", {
-        where: [
-          { field: "room_id", value: roomId },
-          { field: "stream", operator: "gt", value: join.stream },
-        ],
-        sortBy: { field: "stream", direction: "asc" },
-      })
-    ).map((row) => ({ pdu: this.rowToStored(row).pdu, stream: row.stream as number, rejected: false }));
-    for (const row of await this.hs.db.findMany("outliers", { where: [{ field: "room_id", value: roomId }] })) {
-      if (typeof row.rejected === "string" && row.rejected.startsWith(PARTIAL_REJECTION)) {
-        later.push({
-          pdu: row.json.room_id ? row.json : { ...row.json, room_id: roomId },
-          stream: Number.MAX_SAFE_INTEGER,
-          rejected: true,
-        });
-      }
-    }
-    later.sort((a, b) => (a.pdu.depth ?? 0) - (b.pdu.depth ?? 0) || a.stream - b.stream);
-    const touched: string[] = [joinEventId];
-    const reinstated: string[] = [];
-    // Servers that were in the room at some point while our state was partial.
-    const joinedServers = new Set<string>(this.hs.federation.serversInRoom(await this.stateIdsToMap(fullBefore), false));
-    for (const item of later) {
-      const pdu = item.pdu;
-      let before: StateBefore;
-      try {
-        before = await this.stateBefore(roomId, version, (pdu.prev_events ?? []).map(eventIdOf), createEvent);
-      } catch {
-        continue; // Predecessors outside our knowledge (a gap): keep what we had.
-      }
-      const beforeMap = await this.stateIdsToMap(before.ids);
-      if (createEvent) beforeMap.set(stateKey(M.ROOM.CREATE, ""), createEvent);
-      let allowed = true;
-      let reason = "";
-      if (!this.hs.isLocalUser(pdu.sender)) {
-        try {
-          checkAuth(pdu, beforeMap, version, {});
-        } catch (err) {
-          allowed = false;
-          reason = (err as Error).message;
-        }
-      }
-      if (item.rejected) {
-        if (!allowed) continue;
-        // Rejected against the partial state, but the full state allows it.
-        this.outlierCache.delete(pdu.event_id!);
-        await this.store(roomId, version, pdu, before, beforeMap, features, { noFederate: true });
-        touched.push(pdu.event_id!);
-        reinstated.push(pdu.event_id!);
-        continue;
-      }
-      if (!allowed) {
-        // Accepted on partial state, but not allowed by the full state: reject it.
-        await this.hs.transaction(async (db) => {
-          await db.delete("events", [{ field: "event_id", value: pdu.event_id }]);
-          await db.delete("relations", [{ field: "event_id", value: pdu.event_id }]);
-          await db.upsert("outliers", {
-            event_id: pdu.event_id!,
-            room_id: roomId,
-            json: pdu,
-            state_snapshot: null,
-            rejected: `State before: ${reason}`,
-            soft_failed: false,
-          });
-        });
-        this.eventCache.delete(pdu.event_id!);
-        this.outlierCache.delete(pdu.event_id!);
-        touched.push(pdu.event_id!);
-        continue;
-      }
-      if (pdu.type === M.ROOM.MEMBER && pdu.content?.membership === "join")
-        joinedServers.add(pdu.state_key!.slice(pdu.state_key!.indexOf(":") + 1));
-      const isState = pdu.state_key !== undefined;
-      const snapshot =
-        !isState && before.snapshot !== null && before.snapshot !== 0
-          ? before.snapshot
-          : await writeSnapshot(isState ? { ...before.ids, [stateKey(pdu.type, pdu.state_key!)]: pdu.event_id! } : before.ids);
-      await setSnapshot(pdu.event_id!, snapshot);
-      touched.push(pdu.event_id!);
-    }
-    // A reinstated event that already has successors is not a forward extremity.
-    if (reinstated.length) {
-      const referenced = new Set(later.filter((i) => !i.rejected).flatMap((i) => (i.pdu.prev_events ?? []).map(eventIdOf)));
-      const stale = reinstated.filter((id) => referenced.has(id));
-      if (stale.length) {
-        for (const id of stale)
-          await this.hs.db.delete("forward_extremities", [
-            { field: "room_id", value: roomId },
-            { field: "event_id", value: id },
-          ]);
-        this.extremityCache.delete(roomId);
-      }
-    }
-
-    // Forward extremities may have pointed at events that are now rejected.
-    const rejected = new Set<string>();
-    for (const id of touched) if ((await this.getOutlier(id))?.rejected) rejected.add(id);
-    let extremities = await this.extremities(roomId);
-    if (extremities.some((id) => rejected.has(id))) {
-      const replacement = new Set(extremities.filter((id) => !rejected.has(id)));
-      for (const id of extremities.filter((x) => rejected.has(x))) {
-        for (const prev of ((await this.getOutlier(id))?.pdu.prev_events ?? []).map(eventIdOf)) {
-          if (await this.getEvent(prev)) replacement.add(prev);
-        }
-      }
-      extremities = [...replacement];
-      await this.hs.transaction(async (db) => {
-        await db.delete("forward_extremities", [{ field: "room_id", value: roomId }]);
-        for (const id of extremities) await db.upsert("forward_extremities", { room_id: roomId, event_id: id });
-      });
-      this.extremityCache.set(roomId, extremities);
-    }
-
-    // Rebuild current state from the extremities.
-    const sets: StateIds[] = [];
-    for (const ext of extremities) {
-      const snap = await this.snapshotOf(ext);
-      if (snap !== null) sets.push(await this.snapshotIds(snap));
-    }
-    if (!sets.length) return [];
-    const newIds = sets.length === 1 ? sets[0] : await resolveState(sets, version, (ids) => this.getPdus(ids), createEvent);
-    const oldIds = await this.currentStateIds(roomId);
-    const pdus = await this.getPdus(Object.values(newIds));
-    await this.hs.streams.write((stream) =>
-      this.hs.transaction(async (db) => {
-        for (const k of new Set([...Object.keys(oldIds), ...Object.keys(newIds)])) {
-          if (oldIds[k] === newIds[k]) continue;
-          const [type, sk] = splitStateKey(k);
-          const where = [
-            { field: "room_id", value: roomId },
-            { field: "type", value: type },
-            { field: "state_key", value: sk },
-          ];
-          if (!newIds[k]) {
-            await db.delete("current_state", where);
-            if (type === M.ROOM.MEMBER)
-              await db.delete("memberships", [
-                { field: "room_id", value: roomId },
-                { field: "user_id", value: sk },
-              ]);
-            continue;
-          }
-          await db.upsert("current_state", { room_id: roomId, type, state_key: sk, event_id: newIds[k] });
-          if (type === M.ROOM.MEMBER) {
-            await db.upsert("memberships", {
-              room_id: roomId,
-              user_id: sk,
-              membership: stringOrUndefined(pdus.get(newIds[k])?.content?.membership) ?? "leave",
-              event_id: newIds[k],
-              stream,
-              forgotten: false,
-            });
-          }
-        }
-      }),
-    );
-    this.stateCache.delete(roomId);
-    this.sharingCache.clear();
-    this.invalidate({ rooms: [roomId], events: touched, sharing: true });
-    // https://github.com/k18k/katrix/issues/50: local members whose membership
-    // changed see it in their next sync; nothing else wakes them for it.
-    const changedMembers = new Set<string>();
-    for (const k of new Set([...Object.keys(oldIds), ...Object.keys(newIds)])) {
-      const [type, userId] = splitStateKey(k);
-      if (type === M.ROOM.MEMBER && oldIds[k] !== newIds[k] && this.hs.isLocalUser(userId)) changedMembers.add(userId);
-    }
-    if (changedMembers.size) this.hs.notifier.notify([...changedMembers, ...(await this.interestedUsers(roomId))]);
-    // Remote users we wrongly believed to be in the room are no longer tracked.
-    for (const k of Object.keys(oldIds)) {
-      const [type, userId] = splitStateKey(k);
-      if (type !== M.ROOM.MEMBER || this.hs.isLocalUser(userId) || oldIds[k] === newIds[k]) continue;
-      if (!(await this.hs.keys.isTracked(userId))) await this.hs.keys.dropRemoteCache(userId);
-    }
-    for (const s of this.hs.federation.serversInRoom(await this.currentState(roomId), false)) joinedServers.add(s);
-    // ... minus those we did send the room's traffic to: they missed nothing.
-    return [...joinedServers].filter((s) => s !== this.hs.serverName && !notified.has(s));
-  }
-
-  /** The create event, also when the room's current state is not known yet (v12 joins). */
-  private async findCreateEvent(roomId: string) {
-    const id = `$${roomId.slice(1)}`;
-    return (await this.getPdu(id)) ?? undefined;
-  }
-
-  private async store(
-    roomId: string,
-    version: string,
-    pdu: PDU,
-    before: StateBefore,
-    beforeMap: StateMap,
-    features: ReturnType<typeof roomVersionFeatures>,
-    opts: PersistOptions,
-  ): Promise<PersistResult> {
-    const eventId = pdu.event_id!;
-    const sender = pdu.sender;
-    const backfill = !!opts.backfill;
-    // The stream position is "in flight" until the event is committed, so no reader can skip past it.
-    const lease = opts.stream !== undefined || backfill ? null : await this.hs.streams.allocate();
-    const stream = opts.stream ?? (backfill ? await this.hs.streams.backfillId() : lease!.id);
-    let wake: (() => Promise<void>) | null = null;
-    try {
-      const isState = pdu.state_key !== undefined;
-      const key = isState ? stateKey(pdu.type, pdu.state_key!) : null;
-      const prevState = key ? beforeMap.get(key) : undefined;
-      const afterIds: StateIds = key ? { ...before.ids, [key]: eventId } : before.ids;
-
-      // State snapshot: reuse the predecessor's for non-state events; otherwise store a delta or a full snapshot.
-      let snapshot: number;
-      let snapshotRow: (NewRow<"state_snapshots"> & { depth: number }) | null = null;
-      if (!isState && before.snapshot !== null && before.snapshot !== 0) {
-        snapshot = before.snapshot;
-      } else {
-        snapshot = stream;
-        const depth = before.snapshot ? (await this.snapshotDepth(before.snapshot)) + 1 : 0;
-        snapshotRow =
-          before.snapshot && key && depth < SNAPSHOT_INTERVAL
-            ? { id: snapshot, room_id: roomId, prev: before.snapshot, depth, state: { [key]: eventId } }
-            : { id: snapshot, room_id: roomId, prev: null, depth: 0, state: afterIds };
-      }
-
-      const unsigned: Record<string, unknown> = { ...pdu.unsigned };
-      if (prevState) {
-        unsigned.prev_content = prevState.content;
-        unsigned.prev_sender = prevState.sender;
-        unsigned.replaces_state = prevState.event_id;
-      }
-      if (pdu.type === M.ROOM.MEMBER && (pdu.content.membership === "invite" || pdu.content.membership === "knock") && opts.local) {
-        unsigned[pdu.content.membership === "invite" ? "invite_room_state" : "knock_room_state"] = this.strippedState(beforeMap);
-      }
-      const stored: PDU = Object.keys(unsigned).length ? { ...pdu, unsigned } : pdu;
-      const view: PDU = stored.room_id ? stored : { ...stored, room_id: roomId };
-      const txnToken = opts.txnId && opts.deviceId ? txnTokenOf(sender, opts.deviceId) : null;
-      const relation = pdu.content?.[M.RELATES_TO];
-      const redactsId = features.v11 ? pdu.content?.redacts : pdu.redacts;
-      const redaction =
-        pdu.type === M.ROOM.REDACTION && typeof redactsId === "string" ? await this.prepareRedaction(redactsId, view, version) : null;
-
-      // Forward extremities and the resulting current state.
-      let newExtremities: string[] | null = null;
-      let stateChanges: { key: string; eventId: string | null }[] = [];
-      let newCurrentIds: StateIds | null = null;
-      if (!backfill) {
-        const prevIds = new Set((pdu.prev_events ?? []).map(eventIdOf));
-        const old = await this.extremities(roomId);
-        newExtremities = [...old.filter((id) => !prevIds.has(id)), eventId];
-        const oldCurrent = await this.currentStateIds(roomId);
-        if (newExtremities.length === 1) {
-          newCurrentIds = afterIds;
-        } else {
-          const sets: StateIds[] = [afterIds];
-          for (const ext of newExtremities) {
-            if (ext === eventId) continue;
-            const snap = await this.snapshotOf(ext);
-            if (snap !== null) sets.push(await this.snapshotIds(snap));
-          }
-          const createEvent = features.v12
-            ? (beforeMap.get(stateKey(M.ROOM.CREATE, "")) ?? (pdu.type === M.ROOM.CREATE ? pdu : undefined))
-            : undefined;
-          newCurrentIds = await resolveState(
-            sets,
-            version,
-            async (ids) => {
-              const found = await this.getPdus(ids);
-              if (ids.includes(eventId)) found.set(eventId, view);
-              return found;
-            },
-            createEvent,
-          );
-        }
-        for (const k of new Set([...Object.keys(oldCurrent), ...Object.keys(newCurrentIds)])) {
-          if (oldCurrent[k] !== newCurrentIds[k]) stateChanges.push({ key: k, eventId: newCurrentIds[k] ?? null });
-        }
-      }
-      const changedPdus = await this.getPdus(stateChanges.map((c) => c.eventId).filter((x): x is string => !!x && x !== eventId));
-      changedPdus.set(eventId, view);
-
-      await this.hs.transaction(async (db) => {
-        if (snapshotRow) await db.create("state_snapshots", snapshotRow);
-        await db.create("events", {
-          event_id: eventId,
-          room_id: roomId,
-          stream,
-          depth: pdu.depth,
-          type: pdu.type,
-          state_key: pdu.state_key ?? null,
-          sender,
-          json: stored,
-          state_snapshot: snapshot,
-          txn_id: txnToken ? opts.txnId : null,
-          txn_token: txnToken,
-          redacted_by: null,
-          gap: !!opts.gap,
-        });
-        // An outlier that is now part of the timeline.
-        await db.delete("outliers", [{ field: "event_id", value: eventId }]);
-        const edge = pdu.content?.[M.RELATIONSHIP];
-        if (isObject(edge) && typeof edge.event_id === "string" && typeof edge.rel_type === "string") {
-          await db.upsert("event_edges", {
-            event_id: eventId,
-            room_id: roomId,
-            parent_id: edge.event_id,
-            rel_type: edge.rel_type,
-            ts: pdu.origin_server_ts ?? 0,
-            depth: pdu.depth ?? 0,
-          });
-        }
-        if (isObject(relation) && typeof relation.event_id === "string" && typeof relation.rel_type === "string") {
-          await db.upsert("relations", {
-            event_id: eventId,
-            room_id: roomId,
-            parent_id: relation.event_id,
-            rel_type: relation.rel_type,
-            type: pdu.type,
-            sender,
-            stream,
-          });
-        }
-        if (newExtremities) {
-          for (const prev of (pdu.prev_events ?? []).map(eventIdOf)) {
-            await db.delete("forward_extremities", [
-              { field: "room_id", value: roomId },
-              { field: "event_id", value: prev },
-            ]);
-          }
-          await db.upsert("forward_extremities", { room_id: roomId, event_id: eventId });
-        }
-        for (const change of stateChanges) {
-          const [type, sk] = splitStateKey(change.key);
-          const where = [
-            { field: "room_id", value: roomId },
-            { field: "type", value: type },
-            { field: "state_key", value: sk },
-          ];
-          if (change.eventId === null) {
-            await db.delete("current_state", where);
-            if (type === M.ROOM.MEMBER)
-              await db.delete("memberships", [
-                { field: "room_id", value: roomId },
-                { field: "user_id", value: sk },
-              ]);
-            continue;
-          }
-          await db.upsert("current_state", { room_id: roomId, type, state_key: sk, event_id: change.eventId });
-          if (type === M.ROOM.MEMBER) {
-            const member = changedPdus.get(change.eventId);
-            await db.upsert("memberships", {
-              room_id: roomId,
-              user_id: sk,
-              membership: stringOrUndefined(member?.content?.membership) ?? "leave",
-              event_id: change.eventId,
-              stream,
-              forgotten: false,
-            });
-          }
-        }
-        if (redaction) {
-          await db.update("events", [{ field: "event_id", value: redaction.targetId }], { json: redaction.redacted, redacted_by: eventId });
-          await db.delete("relations", [{ field: "event_id", value: redaction.targetId }]);
-        }
-      });
-
-      // Committed: update caches.
-      this.outlierCache.delete(eventId);
-      if (snapshotRow) {
-        this.snapshotCache.set(snapshot, afterIds);
-        this.snapshotDepths.set(snapshot, snapshotRow.depth);
-      }
-      this.eventCache.set(eventId, { pdu: view, stream, snapshot, txnId: txnToken ? opts.txnId! : null, txnToken, gap: !!opts.gap });
-      if (newExtremities) this.extremityCache.set(roomId, newExtremities);
-      let newState = await this.currentState(roomId);
-      if (stateChanges.length) {
-        newState = new Map(newState);
-        for (const c of stateChanges) {
-          if (c.eventId === null) newState.delete(c.key);
-          else newState.set(c.key, changedPdus.get(c.eventId)!);
-        }
-        this.stateCache.set(roomId, newState);
-      }
-      if (redaction) this.commitRedaction(redaction, roomId);
-      this.invalidate({
-        rooms: newExtremities ? [roomId] : [],
-        events: [eventId, ...(redaction ? [redaction.targetId] : [])],
-        sharing: stateChanges.some((c) => c.key.startsWith("m.room.member\u0000")),
-      });
-
-      const memberChanges = stateChanges.filter((c) => c.key.startsWith("m.room.member\u0000"));
-      if (memberChanges.length) {
-        this.forgetSharing(
-          newState,
-          memberChanges.map((c) => splitStateKey(c.key)[1]),
-        );
-        for (const c of memberChanges) {
-          const userId = splitStateKey(c.key)[1];
-          if (this.hs.isLocalUser(userId) || c.eventId === eventId) await this.hs.keys.markDeviceListChanged(userId, false);
-          // A remote user's cached device list is only trusted while continuously tracked.
-          if (!this.hs.isLocalUser(userId)) {
-            const m = changedPdus.get(c.eventId ?? "")?.content?.membership;
-            if (m === "join" && prevState?.content?.membership !== "join" && c.eventId === eventId)
-              await this.hs.keys.dropRemoteCache(userId);
-            else if (m !== "join" && !(await this.hs.keys.isTracked(userId))) await this.hs.keys.dropRemoteCache(userId);
-          }
-          // A local user joining a room shares their devices with the servers in it.
-          const joinedNow = changedPdus.get(c.eventId ?? "")?.content?.membership === "join";
-          const wasJoined = c.eventId === eventId && prevState?.content?.membership === "join";
-          if (this.hs.isLocalUser(userId) && joinedNow && !wasJoined) {
-            // Only the servers of this room, as far as its (possibly partial) state tells.
-            const to = this.hs.federation.serversInRoom(newState);
-            if (to.size)
-              void this.hs.federation
-                .onDeviceListChange(userId, undefined, to)
-                .catch((err) => this.hs.logger.warn("Device list update to federation failed", err));
-          }
-        }
-      }
-
-      // PoC: each local member's copy of the room's state follows (core/inbox.ts).
-      if (!backfill && this.hs.config.inbox && stateChanges.length)
-        await this.hs.inbox.stateChanged(roomId, stateChanges, newState, stream);
-      if (!backfill) {
-        const storedEvent = this.eventCache.get(eventId)!;
-        try {
-          await this.hs.push.onEvent(storedEvent, newState, version);
-        } catch (err) {
-          this.hs.logger.error("Push processing failed for", eventId, err);
-        }
-        if (opts.local && !opts.noFederate) this.hs.federation.onLocalEvent(view, newState);
-        if (this.hs.appservices.registrations.length)
-          await this.hs.appservices.onEvent(view, newState).catch((err) => this.hs.logger.warn("Appservice push failed", err));
-        if (isState)
-          await this.hs.delayedEvents
-            .onStateEvent(roomId, pdu.type, pdu.state_key!, sender)
-            .catch((err) => this.hs.logger.warn("Delayed events state update failed", err));
-        // Guests leave rooms that stop allowing them (#87). In the background: it sends events, under the room lock.
-        if (key === stateKey(M.ROOM.GUEST_ACCESS, "") && pdu.content?.guest_access !== "can_join")
-          void this.hs.membership.removeGuests(roomId).catch((err) => this.hs.logger.warn("Could not remove guests from", roomId, err));
-        wake = async () => {
-          this.hs.notifier.notify(await this.interestedUsers(roomId), backfill ? undefined : stream);
-          this.hs.emit("event", toClientEvent(view));
-          // Admin room commands run in the background so the sender's request is not delayed.
-          if (this.hs.adminRoom) void this.hs.adminRoom.onEvent(view).catch((err) => this.hs.logger.error("Admin command failed", err));
-        };
-      }
-    } finally {
-      await lease?.done();
-    }
-    await wake?.();
-    return { eventId, status: "persisted" };
-  }
-
-  private async snapshotDepth(id: number) {
-    const cached = this.snapshotDepths.get(id);
-    if (cached !== undefined) return cached;
-    const row = await this.hs.db.findOne("state_snapshots", [{ field: "id", value: id }]);
-    const depth = row?.depth ?? 0;
-    this.snapshotDepths.set(id, depth);
-    return depth;
+  completePartialState(roomId: string, version: string, joinEventId: string, fullBefore: StateIds, notified: Set<string>) {
+    return completePartialState(this.hs, this.caches, { roomId, version, joinEventId, fullBefore, notified });
   }
 
   async membership(roomId: string, userId: string) {
@@ -1062,12 +558,6 @@ export class RoomService {
         { field: "membership", value: "join" },
       ],
     });
-    return rows.map((r) => r.user_id);
-  }
-
-  /** Users that should be woken up for events in this room. */
-  private async interestedUsers(roomId: string) {
-    const rows = await this.hs.db.findMany("memberships", { where: [{ field: "room_id", value: roomId }] });
     return rows.map((r) => r.user_id);
   }
 
@@ -1101,54 +591,17 @@ export class RoomService {
     });
   }
 
-  /**
-   * Drop the cached sets of users sharing a room that a membership change in a room can change: those of the users whose
-   * membership changed and of the room's joined members. Every join cleared them all, so each sync it woke (every member
-   * of the room) computed its own again.
-   */
-  private forgetSharing(state: StateMap, changedUsers: string[]) {
-    for (const u of changedUsers) this.sharingCache.delete(u);
-    for (const [key, ev] of state) {
-      const [type, member] = splitStateKey(key);
-      if (type === M.ROOM.MEMBER && ev.content?.membership === "join") this.sharingCache.delete(member);
-    }
-  }
-
   /** All users sharing at least one joined room with `userId` (including themselves). */
   async usersSharingRooms(userId: string) {
-    const cached = this.sharingCache.get(userId);
+    const cached = this.caches.sharing.get(userId);
     if (cached) return new Set(cached);
     const out = new Set<string>([userId]);
     for (const roomId of await this.roomsForUser(userId)) {
       for (const u of await this.joinedMembers(roomId)) out.add(u);
     }
-    if (this.sharingCache.size > 10000) this.sharingCache.clear();
-    this.sharingCache.set(userId, out);
+    if (this.caches.sharing.size > 10000) this.caches.sharing.clear();
+    this.caches.sharing.set(userId, out);
     return new Set(out);
-  }
-
-  private async prepareRedaction(targetId: string, redaction: PDU, version: string) {
-    const target = await this.getEvent(targetId);
-    if (!target || target.pdu.room_id !== redaction.room_id) return null;
-    const state = await this.currentState(redaction.room_id);
-    const pl = powerLevels(state, version);
-    // Senders may always redact their own events; otherwise the redact level is needed.
-    if (target.pdu.sender !== redaction.sender && userLevel(pl, redaction.sender) < pl.redact) return null;
-    const redacted = redactPdu(target.pdu, version);
-    redacted.unsigned = { redacted_because: toClientEvent(redaction) };
-    if (target.pdu.unsigned?.prev_content) redacted.unsigned.prev_content = target.pdu.unsigned.prev_content;
-    return { targetId, target, redacted };
-  }
-
-  private commitRedaction(r: { targetId: string; target: StoredEvent; redacted: PDU }, roomId: string) {
-    const view = r.redacted.room_id ? r.redacted : { ...r.redacted, room_id: roomId };
-    this.eventCache.set(r.targetId, { ...r.target, pdu: view });
-    if (r.target.pdu.state_key !== undefined) {
-      const key = stateKey(r.target.pdu.type, r.target.pdu.state_key);
-      const cur = this.stateCache.get(roomId);
-      // A new map, not a change of the cached one: readers key what they derive from a state map on the map (api/sync.ts).
-      if (cur?.get(key)?.event_id === r.targetId) this.stateCache.set(roomId, new Map(cur).set(key, view));
-    }
   }
 
   /** Check whether a redaction would be permitted, before sending it. */
@@ -1256,7 +709,7 @@ export class RoomService {
       is_public: room.isPublic,
       created_ts: Date.now(),
     });
-    this.versions.set(room.roomId, room.version);
+    this.caches.versions.set(room.roomId, room.version);
   }
 
   /** Whether the room was created on this server and we still have its state. */
@@ -1292,7 +745,7 @@ export class RoomService {
       rejected: null,
       soft_failed: false,
     });
-    this.outlierCache.delete(eventId);
+    this.caches.outliers.delete(eventId);
     if (!(await this.serverIsJoined(pdu.room_id))) {
       await this.hs.streams.write((stream) =>
         this.hs.db.upsert("memberships", {
@@ -1305,7 +758,7 @@ export class RoomService {
         }),
       );
     }
-    this.sharingCache.clear();
+    this.caches.sharing.clear();
     this.invalidate({ events: [eventId], sharing: true });
     this.hs.notifier.notify([userId]);
   }
