@@ -18,7 +18,6 @@ import { SpacesApi } from "./spaces/spaces.ts";
 import type { PeerConnectionFactory } from "./voip/call.ts";
 import { CallsApi } from "./voip/calls.ts";
 import { MatrixEvent } from "./models/event.ts";
-import { relationOf } from "./models/relations.ts";
 import { Room } from "./models/room.ts";
 import {
   type ClientEvent,
@@ -34,8 +33,9 @@ import { nativeE2EEProtocol } from "./protocol/native.ts";
 import type { E2EEProtocol, PickleKey } from "./protocol/protocol.ts";
 import { STORES, type StorageAdapter } from "./storage/adapter.ts";
 import { MemoryStorage } from "./storage/memory.ts";
-import { Store, type Transaction } from "./storage/store.ts";
-import type { JoinedRoomUpdate, SyncResult, SyncTransport, TimelineUpdate } from "./sync/types.ts";
+import { Store } from "./storage/store.ts";
+import { isVerificationEvent, RoomSync } from "./sync/rooms.ts";
+import type { SyncResult, SyncTransport } from "./sync/types.ts";
 import { SyncV3Transport, type V3SyncOptions } from "./sync/v3.ts";
 import { TypedEmitter } from "./util/emitter.ts";
 import { describeError, noopLogger, type Logger } from "./util/logger.ts";
@@ -110,25 +110,8 @@ export interface ClientEvents {
   error: [error: unknown];
 }
 
-interface StoredRoom {
-  membership: Membership;
-  summary: Room["summary"];
-  unread: Room["unreadNotifications"];
-  backToken?: string;
-  atStart?: boolean;
-  inviteState: Room["inviteState"];
-  accountData: Record<string, Record<string, unknown>>;
-  membersLoaded: boolean;
-}
-
 const MAX_BACKOFF_MS = 30_000;
 
-function isVerificationEvent(event: MatrixEvent) {
-  return (
-    event.type.startsWith("m.key.verification.") ||
-    (event.type === "m.room.message" && (event.content as { msgtype?: unknown }).msgtype === "m.key.verification.request")
-  );
-}
 /** How long a missing room key may take to arrive before the backup and other devices are asked. */
 const KEY_WAIT_MS = 5_000;
 
@@ -168,6 +151,7 @@ export class MatrixClient extends TypedEmitter<ClientEvents> {
   private readonly opts: ClientOptions;
   private readonly tokens: TokenProvider;
   private readonly rooms = new Map<string, Room>();
+  private readonly roomSync: RoomSync;
   private syncToken?: string;
   private running = false;
   private syncAbort?: AbortControllerLike;
@@ -258,6 +242,17 @@ export class MatrixClient extends TypedEmitter<ClientEvents> {
         txnId: () => this.makeTxnId(),
       });
     }
+    this.roomSync = new RoomSync({
+      rooms: this.rooms,
+      userId,
+      deviceId,
+      maxTimelineEvents: opts.maxTimelineEvents,
+      storedTimelineEvents: opts.storedTimelineEvents,
+      emitter: this,
+      localEchoes: this.localEchoes,
+      identityKeys: () => this.e2ee?.identityKeys,
+      onVerificationEvent: (event) => void this.routeVerification(event),
+    });
     this.transport = opts.sync?.transport ?? new SyncV3Transport(this.api, opts.sync);
     if (this.e2ee)
       this.e2ee.onNewSessions = (sessions) => {
@@ -413,17 +408,7 @@ export class MatrixClient extends TypedEmitter<ClientEvents> {
         tx.put("client", `account_data|${ev.type}`, ev.content);
         emits.push(() => this.emit("accountData", ev));
       }
-      for (const [roomId, update] of Object.entries(result.rooms.join))
-        this.applyJoined(tx, roomId, update, emits, toDecrypt, encryptedJoins);
-      for (const [roomId, update] of Object.entries(result.rooms.invite))
-        this.applyInvite(tx, roomId, "invite", update.strippedState, emits);
-      for (const [roomId, update] of Object.entries(result.rooms.knock)) this.applyInvite(tx, roomId, "knock", update.strippedState, emits);
-      for (const [roomId, update] of Object.entries(result.rooms.leave)) {
-        const room = this.roomFor(roomId, "leave", emits);
-        this.setMembership(room, "leave", emits);
-        this.applyStateAndTimeline(tx, room, update.state, update.timeline, false, emits, toDecrypt, encryptedJoins, update.stateAfter);
-        this.persistRoom(tx, room);
-      }
+      this.roomSync.apply({ tx, emits, toDecrypt, encryptedJoins, notify: this.notifyQueue, calls: callQueue }, result.rooms);
       if (this.e2ee && encryptedJoins.size > 0) await this.e2ee.devices.track(tx, encryptedJoins);
       tx.put("sync", "token", result.nextBatch);
     });
@@ -494,243 +479,11 @@ export class MatrixClient extends TypedEmitter<ClientEvents> {
     return { notification, highlight, exact: room.timeline.atStart };
   }
 
-  private roomFor(roomId: string, membership: Membership, emits: Array<() => void>) {
-    let room = this.rooms.get(roomId);
-    if (!room) {
-      room = new Room(roomId, this.userId, membership, { maxTimelineEvents: this.opts.maxTimelineEvents });
-      this.rooms.set(roomId, room);
-      const r = room;
-      emits.push(() => this.emit("room", r));
-      emits.push(() => this.emit("room.membership", r, membership, undefined));
-    }
-    return room;
-  }
-
-  private setMembership(room: Room, membership: Membership, emits: Array<() => void>) {
-    const previous = room.membership;
-    if (previous === membership) return;
-    room.membership = membership;
-    emits.push(() => this.emit("room.membership", room, membership, previous));
-  }
-
-  private applyInvite(
-    tx: Transaction,
-    roomId: string,
-    membership: "invite" | "knock",
-    stripped: Room["inviteState"],
-    emits: Array<() => void>,
-  ) {
-    const room = this.roomFor(roomId, membership, emits);
-    this.setMembership(room, membership, emits);
-    room.inviteState = stripped.filter((e) => typeof e?.type === "string");
-    this.persistRoom(tx, room);
-  }
-
-  private applyJoined(
-    tx: Transaction,
-    roomId: string,
-    update: JoinedRoomUpdate,
-    emits: Array<() => void>,
-    toDecrypt: Array<{ event: MatrixEvent; room: Room }>,
-    encryptedJoins: Set<string>,
-  ) {
-    const room = this.roomFor(roomId, "join", emits);
-    this.setMembership(room, "join", emits);
-    room.inviteState = [];
-    if (update.summary) {
-      room.summary = {
-        heroes: update.summary.heroes?.length ? update.summary.heroes : room.summary.heroes,
-        joinedMemberCount: update.summary.joinedMemberCount ?? room.summary.joinedMemberCount,
-        invitedMemberCount: update.summary.invitedMemberCount ?? room.summary.invitedMemberCount,
-      };
-    }
-    if (update.unreadNotifications) {
-      room.unreadNotifications = {
-        highlight: update.unreadNotifications.highlight_count ?? room.unreadNotifications.highlight,
-        notification: update.unreadNotifications.notification_count ?? room.unreadNotifications.notification,
-      };
-    }
-    this.applyStateAndTimeline(
-      tx,
-      room,
-      update.state,
-      update.timeline,
-      update.initial === true,
-      emits,
-      toDecrypt,
-      encryptedJoins,
-      update.stateAfter,
-    );
-    if (update.unreadThreadNotifications) {
-      room.threadNotifications.clear();
-      for (const [threadId, c] of Object.entries(update.unreadThreadNotifications))
-        room.threadNotifications.set(threadId, { highlight: c?.highlight_count ?? 0, notification: c?.notification_count ?? 0 });
-    }
-    for (const ev of update.ephemeral) this.applyEphemeral(room, ev, emits);
-    for (const ev of update.accountData) {
-      if (typeof ev.type !== "string") continue;
-      room.accountData.set(ev.type, ev.content as Record<string, unknown>);
-      emits.push(() => this.emit("room.accountData", room, ev));
-    }
-    this.persistRoom(tx, room);
-  }
-
-  private applyStateAndTimeline(
-    tx: Transaction,
-    room: Room,
-    state: ClientEvent[],
-    timeline: TimelineUpdate,
-    replaceState: boolean,
-    emits: Array<() => void>,
-    toDecrypt: Array<{ event: MatrixEvent; room: Room }>,
-    encryptedJoins: Set<string>,
-    stateAfter = false,
-  ) {
-    if (replaceState && state.length > 0 && room.state.all().length > 0) {
-      for (const old of room.state.all()) tx.delete("room_state", `${room.roomId}|${old.wire.type}|${old.stateKey}`);
-      room.state.clear();
-    }
-    // `state` comes before the timeline, or (state_after) after it, where it has the last word.
-    if (!stateAfter) for (const raw of state) this.applyState(tx, room, { ...raw, room_id: room.roomId }, emits, encryptedJoins);
-    if (timeline.limited) room.timeline.reset(timeline.prevBatch);
-    else if (room.timeline.events.length === 0 && room.timeline.backToken === undefined) room.timeline.backToken = timeline.prevBatch;
-
-    const fresh: MatrixEvent[] = [];
-    for (const raw of timeline.events) {
-      const wire = { ...raw, room_id: room.roomId } as ClientEvent;
-      // Our own event coming back: it replaces its local echo instead of appearing twice.
-      const txnId = wire.unsigned?.transaction_id;
-      const echo = typeof txnId === "string" && wire.sender === this.userId ? this.localEchoes.get(txnId) : undefined;
-      if (echo && echo.room === room) {
-        const clear = { type: echo.event.type as string, content: echo.event.content as Record<string, unknown> };
-        const wasClear = !echo.event.isEncrypted();
-        echo.event.wire = wire;
-        // We know what we encrypted: the echo keeps showing it.
-        if (wasClear && wire.type === "m.room.encrypted" && this.e2ee) {
-          echo.event.setDecrypted(clear, {
-            senderCurve25519Key: this.e2ee.identityKeys.curve25519,
-            claimedEd25519Key: this.e2ee.identityKeys.ed25519,
-            senderDeviceId: this.deviceId,
-            authenticity: "authenticated",
-          });
-        }
-        echo.event.localStatus = "sent";
-        room.timeline.index(echo.event);
-        this.localEchoes.delete(txnId!);
-        if (wire.state_key !== undefined) this.applyState(tx, room, wire, emits, encryptedJoins);
-        continue;
-      }
-      const known = wire.event_id ? room.timeline.find(wire.event_id) : undefined;
-      if (known) {
-        // Seen in a round whose unit of work did not commit: it was never decrypted.
-        if (known.isEncrypted() && known.decryptionStatus === "pending") toDecrypt.push({ event: known, room });
-        continue;
-      }
-      const event = new MatrixEvent(wire);
-      if (wire.state_key !== undefined) this.applyState(tx, room, wire, emits, encryptedJoins);
-      if (wire.type === "m.room.redaction") this.applyRedaction(room, wire, emits);
-      fresh.push(event);
-    }
-    for (const event of room.timeline.append(fresh)) {
-      this.indexRelations(event, room, emits, toDecrypt);
-      if (event.isEncrypted()) toDecrypt.push({ event, room });
-      if (this.notifyQueue && room.membership === "join" && event.sender !== this.userId) this.notifyQueue.push({ event, room });
-      if (this.callQueue && room.membership === "join") this.callQueue.push({ event, room });
-      if (!event.isEncrypted() && this.e2ee && isVerificationEvent(event)) emits.push(() => void this.routeVerification(event));
-      emits.push(() => this.emit("room.timeline", event, room, { live: true }));
-    }
-    if (stateAfter) for (const raw of state) this.applyState(tx, room, { ...raw, room_id: room.roomId }, emits, encryptedJoins);
-  }
-
-  private applyState(tx: Transaction, room: Room, raw: ClientEvent, emits: Array<() => void>, encryptedJoins: Set<string>) {
-    if (typeof raw.type !== "string" || typeof raw.state_key !== "string") return;
-    const event = new MatrixEvent(raw);
-    const previous = room.state.set(event);
-    tx.put("room_state", `${room.roomId}|${raw.type}|${raw.state_key}`, raw);
-    if (raw.type === "m.room.member" && room.isEncrypted()) {
-      const m = (raw.content as ContentOf<"m.room.member">).membership;
-      if (m === "join" || m === "invite") encryptedJoins.add(raw.state_key);
-    }
-    // A room that turns encrypted: everyone in it is now someone we encrypt for.
-    if (raw.type === "m.room.encryption")
-      for (const m of room.state.members()) if (m.membership === "join" || m.membership === "invite") encryptedJoins.add(m.userId);
-    emits.push(() => this.emit("room.state", event, room, previous));
-  }
-
-  private applyRedaction(room: Room, redaction: ClientEvent, emits: Array<() => void>) {
-    const target = redaction.redacts ?? (redaction.content as { redacts?: string }).redacts;
-    if (typeof target !== "string") return;
-    const event = room.timeline.find(target);
-    if (!event) return;
-    event.applyRedaction(redaction);
-    const related = room.removeRelations(event);
-    emits.push(() => this.emit("room.redaction", event, room, redaction));
-    if (related) emits.push(() => this.emit("room.relation", related, event, room));
-  }
-
-  /** Index an event's relation; a server-bundled edit of it is decrypted along with it. */
-  private indexRelations(event: MatrixEvent, room: Room, emits: Array<() => void>, toDecrypt: Array<{ event: MatrixEvent; room: Room }>) {
-    const target = room.applyRelations(event);
-    const bundled = room.bundledReplacement(event);
-    if (bundled?.isEncrypted() && bundled.decryptionStatus === "pending") toDecrypt.push({ event: bundled, room });
-    if (relationOf(event)) emits.push(() => this.emit("room.relation", target, event, room));
-  }
-
-  private applyEphemeral(room: Room, ev: ClientEvent, emits: Array<() => void>) {
-    if (ev.type === "m.typing") {
-      const ids = (ev.content as { user_ids?: unknown }).user_ids;
-      room.typing = Array.isArray(ids) ? ids.filter((x): x is string => typeof x === "string") : [];
-      emits.push(() => this.emit("room.typing", room, room.typing));
-    } else if (ev.type === "m.receipt") {
-      for (const [eventId, byType] of Object.entries(
-        ev.content as Record<string, Record<string, Record<string, { ts?: number; thread_id?: string }>>>,
-      )) {
-        for (const [type, byUser] of Object.entries(byType ?? {})) {
-          let m = room.receipts.get(type);
-          if (!m) room.receipts.set(type, (m = new Map()));
-          for (const [userId, r] of Object.entries(byUser ?? {})) m.set(userId, { eventId, ts: r?.ts, threadId: r?.thread_id });
-        }
-      }
-      emits.push(() => this.emit("room.receipt", room, ev));
-    }
-  }
-
-  private persistRoom(tx: Transaction, room: Room) {
-    tx.put("rooms", room.roomId, {
-      membership: room.membership,
-      summary: room.summary,
-      unread: room.unreadNotifications,
-      backToken: room.timeline.backToken,
-      atStart: room.timeline.atStart,
-      inviteState: room.inviteState,
-      accountData: Object.fromEntries(room.accountData),
-      membersLoaded: room.state.membersLoaded,
-    } satisfies StoredRoom);
-    // The recent timeline as the server sent it: encrypted events stay encrypted at rest.
-    const keep = this.opts.storedTimelineEvents ?? 50;
-    const recent = room.timeline.events.filter((e) => e.eventId && !e.localStatus?.match(/sending|encrypting|failed/)).slice(-keep);
-    tx.put("room_timeline", room.roomId, { events: recent.map((e) => e.wire), complete: recent.length === room.timeline.events.length });
-  }
-
   private async loadFromStore() {
     this.syncToken = await this.store.get<string>("sync", "token");
     for (const [key, value] of await this.store.list<Record<string, unknown>>("client", "account_data|"))
       this.accountData.set(key.slice("account_data|".length), value);
-    for (const [roomId, stored] of await this.store.list<StoredRoom>("rooms")) {
-      const room = new Room(roomId, this.userId, stored.membership, { maxTimelineEvents: this.opts.maxTimelineEvents });
-      room.summary = stored.summary ?? {};
-      room.unreadNotifications = stored.unread ?? room.unreadNotifications;
-      room.inviteState = stored.inviteState ?? [];
-      for (const [k, v] of Object.entries(stored.accountData ?? {})) room.accountData.set(k, v);
-      for (const [, raw] of await this.store.list<ClientEvent>("room_state", `${roomId}|`)) room.state.setRaw(raw);
-      room.state.membersLoaded = stored.membersLoaded ?? false;
-      const timeline = await this.store.get<{ events: ClientEvent[]; complete: boolean }>("room_timeline", roomId);
-      for (const event of room.timeline.append((timeline?.events ?? []).map((raw) => new MatrixEvent(raw)))) room.applyRelations(event);
-      // The stored tail starts after the back token only if the whole segment was kept.
-      room.timeline.backToken = timeline?.complete ? stored.backToken : undefined;
-      room.timeline.atStart = timeline?.complete ? (stored.atStart ?? false) : false;
-      this.rooms.set(roomId, room);
-    }
+    await this.roomSync.load(this.store);
     if (this.syncToken) this.logger.info("resuming from stored sync state", { rooms: this.rooms.size });
   }
 
@@ -1115,11 +868,11 @@ export class MatrixClient extends TypedEmitter<ClientEvents> {
           known.originServerTs > raw.origin_server_ts
         )
           continue;
-        this.applyState(tx, room, { ...raw, room_id: roomId }, emits, encryptedJoins);
+        this.roomSync.applyState({ tx, emits, encryptedJoins }, room, { ...raw, room_id: roomId });
       }
       room.state.membersLoaded = true;
       if (this.e2ee && room.isEncrypted()) await this.e2ee.devices.track(tx, encryptedJoins);
-      this.persistRoom(tx, room);
+      this.roomSync.persist(tx, room);
     });
     for (const emit of emits) emit();
   }
@@ -1144,12 +897,12 @@ export class MatrixClient extends TypedEmitter<ClientEvents> {
     await this.store.transaction(async (tx) => {
       for (const raw of res.state ?? [])
         if (raw.type === "m.room.member" && !room.state.get("m.room.member", raw.state_key ?? ""))
-          this.applyState(tx, room, { ...raw, room_id: roomId }, emits, encryptedJoins);
+          this.roomSync.applyState({ tx, emits, encryptedJoins }, room, { ...raw, room_id: roomId });
     });
     const events = (res.chunk ?? []).map((raw) => new MatrixEvent({ ...raw, room_id: roomId }));
     const added = room.timeline.prepend(events, res.end && (res.chunk?.length ?? 0) > 0 ? res.end : undefined);
     const toDecrypt: Array<{ event: MatrixEvent; room: Room }> = [];
-    for (const event of added) this.indexRelations(event, room, emits, toDecrypt);
+    for (const event of added) this.roomSync.indexRelations({ emits, toDecrypt }, room, event);
     for (const emit of emits) emit();
     for (const { event } of toDecrypt) await this.decryptAndEmit(event, room);
     for (const event of added) {
