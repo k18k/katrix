@@ -1,92 +1,5 @@
 {
-    "setup_data": {
-        "senders": [
-            "mat_0BajmQdgqRxsoisrnxWIDcmejmUKtkZ1DIHu60S8pyc",
-            "mat_o92Gdb_99cvv6lAEIoMl_JYPbIyu8DfBuIGdQAR9fOE",
-            "mat_1oAw5ieih3r8Z6it8L14VohAfzmWxzKrPnflfQmglzQ",
-            "mat_bcRfK-GIn4Pisamcbvf3fOgPNC4luTywULE78cPdhxE",
-            "mat_vz-GrMH9nhqpN28fv_z2X_ghYa5xV3WIqyQelqEtZSQ",
-            "mat_iHvY9UOO5J1evFT9x8NqdGGHdsLrvLyqqvo1-Pv5oJs",
-            "mat_xXSkNqfQurOglWp8Kauy2AcFdVx7p5yGMuf0SjSOJbM",
-            "mat_eVj7dCoDipn5YJIvLjXQV1ubJKw9BOvjVNVF49Jz1Ww",
-            "mat_6wIIlSyQ24CJamPBPF6MuZ3P63XxQfMDJ6umyOMHtbo",
-            "mat_0GN7I-jk7xC2Vc1zYHWA2Cf7fsyqEPhukPPGXIJvxZs",
-            "mat_VomWQ0Ir-PL7D62zR8HvdtjkEQRb5MelCXJC5jJCBVU",
-            "mat_apziLG7DkKqcgunvqn5Z_rn8Xmm0d__KomfAM6CEFvQ",
-            "mat_PXA7649W6lm_Pxs49WB8TZePzhILsSP21loQ3Q4EOrA",
-            "mat_l1akiGA4nHjA_ZsdpyyHqHVoJZXSVY_lM0KctvLt5D8",
-            "mat_DEQb8G4dt183oD4nOphdGC0RY089t8JIc85hnSTQVkw",
-            "mat_x2jPp7bG15-8H_Ng2xelJIJYmei49Ae65ccchE6NYBU",
-            "mat_rPh1G2bpesHtSaOQMTxw4pa8Vr1AhO79noLx5aefJcc",
-            "mat_w5B8OE84n94x8JD97PD2Y6u9Iq9O-3oxN1S-JoXsnyA",
-            "mat_VQiKTRn1ua8GL4zPcFEMqR6Auft9-9INmK37s0--pWY",
-            "mat_ZEqJh18YUJhtMZrIBgMOXuxEcZEMlFnAHO8cgS_FTGQ",
-            "mat_gImKZPwIpBl4dymjtGsoXQovIRpIFdvy9gSiue046GI",
-            "mat_bq0KlVneQvS3afR77-9E00XywiXS4whQJnAIlWeQEJA",
-            "mat_XTZS4JgT4V-V0pHkbNFlR8p6Z6n2ZrVz-TSvQ3D9iiQ",
-            "mat_-cScsiORLDuKBhTxDjYtkeL3BLboXz37AdrRO3dmeNc",
-            "mat_XukYPZptAlY2oQMEziSdroBkKsbgO5pEJKTvksiNuHM"
-        ],
-        "rooms": [
-            "!JXylKXzhSCDMDMcmvo:loadtest.local",
-            "!ljVkrtqgqkIXslHgtk:loadtest.local",
-            "!rndNHdOSsWcPoZipmP:loadtest.local",
-            "!fECKPdspKyHSbqdBRa:loadtest.local",
-            "!pNDPaDoJXPFoITAssQ:loadtest.local",
-            "!vaMovUPpBOWZwjwbtV:loadtest.local",
-            "!XPTPvpBtKHtwOnenRp:loadtest.local",
-            "!hBseBzgAXGxbdgGOKa:loadtest.local",
-            "!KwKIOQfItAkVSTlBWg:loadtest.local",
-            "!ITIljLrrJghVpmgxht:loadtest.local",
-            "!ppovNwVwGntaOqepRh:loadtest.local",
-            "!YXZpOcbHHCwqTVGQdM:loadtest.local",
-            "!uzuvRUAVxQPNcIiLjV:loadtest.local",
-            "!OSyXhUoiTalyFresNb:loadtest.local",
-            "!kxowCjwPJPtTJVtdHF:loadtest.local",
-            "!vylJqvpzXrNLOTpcih:loadtest.local",
-            "!HLtELZKtPfGdptrhQk:loadtest.local",
-            "!HcSCqGBsfZeOJNfLWM:loadtest.local",
-            "!TWtTmSMqpIefbGjmUw:loadtest.local",
-            "!yomYTbqALTHknDWGMd:loadtest.local",
-            "!YUtchMgZKomEFPZOMO:loadtest.local",
-            "!hAfkBeFsTMklACkjTN:loadtest.local",
-            "!RdVdtnmnizWbIJSBtM:loadtest.local",
-            "!NtmuOdBIrSsAMYoTNM:loadtest.local",
-            "!OggSxxgmzlBalslWVd:loadtest.local"
-        ],
-        "run": "mxayc45b3au0"
-    },
     "root_group": {
-        "checks": {
-            "registered": {
-                "name": "registered",
-                "path": "::registered",
-                "id": "d818725cce7b80e6a17045311a27e4de",
-                "passes": 1000,
-                "fails": 0
-            },
-            "joined": {
-                "name": "joined",
-                "path": "::joined",
-                "id": "80330b559059c0e7ee41b0a70d7824ba",
-                "passes": 1000,
-                "fails": 0
-            },
-            "synced": {
-                "passes": 47189,
-                "fails": 0,
-                "name": "synced",
-                "path": "::synced",
-                "id": "6cd08dcdb56da720cdf6570488ca0302"
-            },
-            "sent": {
-                "id": "dd746d9ee3a5093f5a0158ca56843478",
-                "passes": 1500,
-                "fails": 0,
-                "name": "sent",
-                "path": "::sent"
-            }
-        },
         "name": "",
         "path": "",
         "id": "d41d8cd98f00b204e9800998ecf8427e",
@@ -98,137 +11,184 @@
                 "groups": {},
                 "checks": {
                         "registered": {
-                            "name": "registered",
                             "path": "::setup::registered",
                             "id": "a82e5b220d515a8be8ede1567cea0fe4",
                             "passes": 26,
-                            "fails": 0
+                            "fails": 0,
+                            "name": "registered"
                         }
                     }
+            }
+        },
+        "checks": {
+            "registered": {
+                "name": "registered",
+                "path": "::registered",
+                "id": "d818725cce7b80e6a17045311a27e4de",
+                "passes": 1000,
+                "fails": 0
+            },
+            "joined": {
+                "path": "::joined",
+                "id": "80330b559059c0e7ee41b0a70d7824ba",
+                "passes": 1000,
+                "fails": 0,
+                "name": "joined"
+            },
+            "synced": {
+                "path": "::synced",
+                "id": "6cd08dcdb56da720cdf6570488ca0302",
+                "passes": 22343,
+                "fails": 0,
+                "name": "synced"
+            },
+            "sent": {
+                "name": "sent",
+                "path": "::sent",
+                "id": "dd746d9ee3a5093f5a0158ca56843478",
+                "passes": 1499,
+                "fails": 0
             }
         }
     },
     "metrics": {
-        "http_req_waiting": {
-            "p(95)": 1758.08207905,
-            "p(99)": 2046.0358117299998,
-            "max": 2176.671002,
-            "avg": 875.8343029268761,
-            "med": 883.309347,
-            "p(90)": 1336.7792724000003
+        "messages_sent": {
+            "rate": 23.550501381291518,
+            "count": 1499,
+            "thresholds": {
+                "count>=0": false
+            }
+        },
+        "http_req_duration{name:register}": {
+            "p(95)": 501.0419836999998,
+            "p(99)": 585.1113821,
+            "max": 664.38712,
+            "avg": 189.2550404332356,
+            "med": 94.5754105,
+            "p(90)": 438.15882120000003,
+            "thresholds": {
+                "p(95)<60000": false
+            }
+        },
+        "http_req_receiving": {
+            "max": 15.623738,
+            "avg": 0.18864971230283895,
+            "med": 0.067406,
+            "p(90)": 0.300477,
+            "p(95)": 0.646743,
+            "p(99)": 2.5785058400000014
+        },
+        "data_sent": {
+            "count": 6133787,
+            "rate": 96366.75064446162
+        },
+        "messages_received": {
+            "count": 58064,
+            "rate": 912.2323630442366,
+            "thresholds": {
+                "count>=0": false
+            }
         },
         "vus_max": {
-            "value": 1025,
+            "value": 1026,
             "min": 1025,
-            "max": 1025
+            "max": 1026
+        },
+        "iterations": {
+            "rate": 374.57708734673275,
+            "count": 23842
+        },
+        "http_req_duration{name:initial_sync}": {
+            "max": 5600.211371,
+            "avg": 2662.8511419669962,
+            "med": 2803.3427075,
+            "p(90)": 5062.888670300001,
+            "p(95)": 5256.113700649999,
+            "p(99)": 5471.70687629,
+            "thresholds": {
+                "p(95)<60000": false
+            }
         },
         "checks": {
+            "passes": 25868,
             "fails": 0,
-            "passes": 50715,
             "thresholds": {
                 "rate>0.99": false
             },
             "value": 1
         },
-        "messages_received": {
-            "count": 59034,
-            "rate": 948.5717758758028,
+        "http_req_duration{name:send}": {
+            "max": 745.884343,
+            "avg": 111.44938906003999,
+            "med": 95.809993,
+            "p(90)": 153.36996940000003,
+            "p(95)": 186.5053644999999,
+            "p(99)": 413.9130012999998,
             "thresholds": {
-                "count>=0": false
+                "p(95)<1000": false
             }
         },
-        "http_req_blocked": {
-            "avg": 0.01321260831788579,
-            "med": 0.002544,
-            "p(90)": 0.004106,
-            "p(95)": 0.005268,
-            "p(99)": 0.26064819999999866,
-            "max": 5.846009
-        },
-        "http_req_sending": {
-            "p(95)": 0.031648,
-            "p(99)": 0.15669492999999904,
-            "max": 10.268307,
-            "avg": 0.017057502355576078,
-            "med": 0.008944,
-            "p(90)": 0.0199
-        },
-        "iterations": {
-            "count": 48689,
-            "rate": 782.3459564931559
-        },
         "http_req_failed": {
-            "fails": 51792,
             "passes": 0,
+            "fails": 26945,
             "thresholds": {
                 "rate<0.01": false
             },
             "value": 0
         },
-        "http_req_receiving": {
-            "avg": 0.10769582172922437,
-            "med": 0.043646,
-            "p(90)": 0.18765810000000008,
-            "p(95)": 0.35271994999999956,
-            "p(99)": 1.2520040499999998,
-            "max": 8.581419
-        },
-        "http_req_duration{name:sync}": {
-            "p(95)": 1761.7038725999998,
-            "p(99)": 2046.91310064,
-            "max": 2145.824188,
-            "avg": 955.7187131729594,
-            "med": 895.868276,
-            "p(90)": 1347.3950490000004,
+        "http_req_duration{name:join}": {
+            "med": 391.614164,
+            "p(90)": 672.2962492,
+            "p(95)": 708.9272967999999,
+            "p(99)": 796.1450900799999,
+            "max": 941.311382,
+            "avg": 403.18371308878056,
             "thresholds": {
                 "p(95)<60000": false
             }
         },
+        "http_req_sending": {
+            "p(95)": 0.04867299999999997,
+            "p(99)": 0.19948856000000045,
+            "max": 2.904371,
+            "avg": 0.023599614845054982,
+            "med": 0.011973,
+            "p(90)": 0.03460100000000002
+        },
         "http_req_connecting": {
-            "avg": 0.007803456228761202,
+            "avg": 0.012852132826127302,
             "med": 0,
             "p(90)": 0,
             "p(95)": 0,
-            "p(99)": 0.18285959999999984,
-            "max": 5.417772
+            "p(99)": 0.22289532000000006,
+            "max": 15.120757
         },
-        "data_sent": {
-            "count": 11500888,
-            "rate": 184798.89138985518
+        "dropped_iterations": {
+            "count": 1,
+            "rate": 0.015710808126278532
         },
-        "http_req_duration{name:join}": {
-            "p(90)": 150.4183034,
-            "p(95)": 169.2946514,
-            "p(99)": 209.92784275999998,
-            "max": 271.888892,
-            "avg": 93.39011343414637,
-            "med": 103.367882,
+        "message_delivery": {
+            "p(90)": 3968,
+            "p(95)": 4636.8499999999985,
+            "p(99)": 5574.740000000005,
+            "max": 6649,
+            "avg": 2844.1338867456598,
+            "med": 2722,
             "thresholds": {
-                "p(95)<60000": false
+                "p(95)<3000": true
             }
         },
-        "data_received": {
-            "count": 87822220,
-            "rate": 1411147.4605609556
+        "http_reqs": {
+            "count": 26945,
+            "rate": 423.327724962575
         },
-        "http_req_duration{name:send}": {
-            "p(95)": 94.1497596,
-            "p(99)": 138.69865735999997,
-            "max": 182.94472,
-            "avg": 56.18115134066681,
-            "med": 50.6699195,
-            "p(90)": 80.57072600000001,
-            "thresholds": {
-                "p(95)<1000": false
-            }
-        },
-        "http_req_duration{expected_response:true}": {
-            "max": 2178.281523,
-            "avg": 875.9590562509604,
-            "med": 883.4000145,
-            "p(90)": 1336.8511038000001,
-            "p(95)": 1758.21689535,
-            "p(99)": 2046.1792051099992
+        "http_req_waiting": {
+            "p(90)": 3158.5717926,
+            "p(95)": 4396.890601999999,
+            "p(99)": 5244.831199120002,
+            "max": 6747.452188,
+            "avg": 1696.3502398527023,
+            "med": 1625.860356
         },
         "http_req_tls_handshaking": {
             "avg": 0,
@@ -238,70 +198,114 @@
             "p(99)": 0,
             "max": 0
         },
-        "http_req_duration": {
-            "avg": 875.9590562509604,
-            "med": 883.4000145,
-            "p(90)": 1336.8511038000001,
-            "p(95)": 1758.21689535,
-            "p(99)": 2046.1792051099992,
-            "max": 2178.281523
+        "iteration_duration": {
+            "avg": 1917.7360532418572,
+            "med": 1653.3216994999998,
+            "p(90)": 3247.3514239,
+            "p(95)": 4706.995651900002,
+            "p(99)": 6324.311298670001,
+            "max": 6791.14641
+        },
+        "http_req_blocked": {
+            "p(99)": 0.33918880000000046,
+            "max": 15.211606,
+            "avg": 0.02078397394692966,
+            "med": 0.003416,
+            "p(90)": 0.005411,
+            "p(95)": 0.014580999999999905
         },
         "vus": {
+            "value": 836,
             "min": 0,
-            "max": 1007,
-            "value": 630
+            "max": 1010
         },
-        "messages_sent": {
-            "count": 1500,
-            "rate": 24.102342104782064,
-            "thresholds": {
-                "count>=0": false
-            }
+        "data_received": {
+            "count": 68492832,
+            "rate": 1076077.7415774302
         },
-        "iteration_duration": {
-            "med": 892.134982,
-            "p(90)": 1357.910816800001,
-            "p(95)": 1769.8689986,
-            "p(99)": 2070.72831656,
-            "max": 2492.782491,
-            "avg": 932.0283048318769
+        "http_req_duration": {
+            "max": 6747.632435,
+            "avg": 1696.5624891798286,
+            "med": 1625.988676,
+            "p(90)": 3158.7224898000004,
+            "p(95)": 4396.976325599999,
+            "p(99)": 5244.904143120002
         },
-        "message_delivery": {
-            "avg": 1414.8583697530237,
-            "med": 1408,
-            "p(90)": 1789,
-            "p(95)": 1872,
-            "p(99)": 2128.6699999999983,
-            "max": 2706,
-            "thresholds": {
-                "p(95)<3000": false
-            }
-        },
-        "http_reqs": {
-            "count": 51792,
-            "rate": 832.205668193915
-        },
-        "http_req_duration{name:initial_sync}": {
-            "avg": 930.4704807150001,
-            "med": 940.0858805,
-            "p(90)": 1961.9833669,
-            "p(95)": 2043.4141547,
-            "p(99)": 2147.27534439,
-            "max": 2178.281523,
+        "http_req_duration{name:sync}": {
+            "avg": 1971.6753334337493,
+            "med": 1661.012385,
+            "p(90)": 3179.58795,
+            "p(95)": 4492.219604199993,
+            "p(99)": 5255.76789552,
+            "max": 6747.632435,
             "thresholds": {
                 "p(95)<60000": false
             }
         },
-        "http_req_duration{name:register}": {
-            "med": 31.5148645,
-            "p(90)": 122.37543310000001,
-            "p(95)": 140.94580509999997,
-            "p(99)": 174.44879718000007,
-            "max": 294.648519,
-            "avg": 55.041572364522445,
-            "thresholds": {
-                "p(95)<60000": false
-            }
+        "http_req_duration{expected_response:true}": {
+            "max": 6747.632435,
+            "avg": 1696.5624891798286,
+            "med": 1625.988676,
+            "p(90)": 3158.7224898000004,
+            "p(95)": 4396.976325599999,
+            "p(99)": 5244.904143120002
         }
+    },
+    "setup_data": {
+        "rooms": [
+            "!RBBrFBwouuBVbptmYE:loadtest.local",
+            "!nHvTrhrofMPrGMAnHV:loadtest.local",
+            "!dPrAfRsXUnOIGgtnxG:loadtest.local",
+            "!iOdbhLEBoWzGbFNbRN:loadtest.local",
+            "!gDVSEwBMgXufidCRsK:loadtest.local",
+            "!oaoyqaAKeChMpstFIj:loadtest.local",
+            "!qbfsOMRxlZkJbOTDUx:loadtest.local",
+            "!bWTCNtZPHaPkhDvQYs:loadtest.local",
+            "!wrIdAVyZGzcEsHepwV:loadtest.local",
+            "!niXnKQZICDiLIZpIyU:loadtest.local",
+            "!GjXmUBfVOzfIDNOjxy:loadtest.local",
+            "!ocnmvgGHjfncmvpnCa:loadtest.local",
+            "!HZjOIoYRYDrmRuySFS:loadtest.local",
+            "!FeYGuIRMzNSvEelLZV:loadtest.local",
+            "!uqTriVYdWYvzPTyWwz:loadtest.local",
+            "!iIAVkMVTOywNQIAzxt:loadtest.local",
+            "!RLLyOdxXwDMGQutGSB:loadtest.local",
+            "!dpEHZkJLDxyUBqSwoi:loadtest.local",
+            "!LKNjdBheMlOOuYBGmB:loadtest.local",
+            "!XMEVQcSATzlfOVNojc:loadtest.local",
+            "!qeyGesWxbpfnlSyhfG:loadtest.local",
+            "!vaCyDyddqyHBhnXGiZ:loadtest.local",
+            "!NbxvqepuMOTKrcAdPl:loadtest.local",
+            "!OazVKLZoCbloWjTVvY:loadtest.local",
+            "!IcNLreyayufJcQGBUi:loadtest.local"
+        ],
+        "run": "mxaz5iz3l1oh",
+        "senders": [
+            "mat_kSMkAnLBpGe-F2aabADHsDdGCWXDK5w-klvOua6Z8cc",
+            "mat_0GSMHdcPHWTpgEDKo3OW4ome0fDYOB_0sNmF6_fMqKY",
+            "mat_8NpJ0AWkxncLSsavLAPtci6YJcj1KXMQnL_XhMMCANY",
+            "mat_WrS7V5W9n9pSRCtD-9rLCEPBIcCpqrtJv8prNK54fX4",
+            "mat_th9RlMxdflJ_CkxltpENIy3mBpbfqNgI7IDJ_fFbUEc",
+            "mat_5b4A7MawV32tQQb2btWYsMFSo92V69GSE2jrJ7lCe78",
+            "mat_CUAV3LTLqBzixH7CY4C3i2VgPvwlYR5g2XOJZQvwAz8",
+            "mat_Z73IL7uIO0kbU2sj_1tayuFoU7qxd3IZzqXFUUVf5AA",
+            "mat_6ddECIhcNKLHJKc1QGSLyMhJfd1E4L8H5c7sMgVeSMw",
+            "mat_7Fcl5ns0m58mQejCV49FKHIjOc35Zjo7_9c8WRuEX4s",
+            "mat_0QW9ghu2aPV4odtU5RYUzwQU1OxEiIRgD6T1ry0-jDY",
+            "mat_v11WXRuAicOBF2JCWp6Q5oL-uPUUxHpWr90iPvjeFM4",
+            "mat_P0uYVrQTWRLBUF55_732Zxqrlreq1kSOx_utwV7CK7M",
+            "mat_blqYV1nt3DgOGQcEaPYHywzDYmQer7qXH0olE7HtCwc",
+            "mat_qyKdgnenWacmG9BjqFBxwczy4moeLLP5k5CXHTa_bLo",
+            "mat_rvEbU_JRET9WqwiSdLY0s8muIom6VLptNb1N85GFWlM",
+            "mat_yw7eouirJ5BZdplkbRpRNCQveqrRvQOKLhA9yti_mf0",
+            "mat_fBNEI8WIjVAStY4rVDMZtKvXG8WC9fF09ufiYlGD9pc",
+            "mat_maI-9l_4h5ZO6I0MGVDZ1xIECO-SaER78N5vJ8_6YjQ",
+            "mat_j4mpM9A_v6pPQhAlnaBsJc748r04fE8p61lH-3ERFi4",
+            "mat_JrO3MTv690ybY1E1hdB8JtzyxBGNhS8xdxQS7Pc83KM",
+            "mat_LmisuXnacGRJZHqCYlgYgDcOPJ1Cu90lc0LluWVhBx4",
+            "mat_JpuupU-k7_2-LssHpuH0x9CTtOxFFfYvp9Vw4k-fD24",
+            "mat_WQZBaZHJSHr8RFOPHcZ2MNRVm6cy1iDbYlV_WEvc2bU",
+            "mat_Zhho7r_UW1UHZc88MJ-r6Mmiqn2fdyX0Sm3ZrOI-LGs"
+        ]
     }
 }
