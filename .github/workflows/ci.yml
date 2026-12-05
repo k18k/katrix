@@ -110,9 +110,13 @@ jobs:
 
       # Same script as locally: Complement runs in a Go container (pinned in the script).
       # Failures are judged by the regression check below, not by the exit code.
+      # https://github.com/k18k/katrix/issues/120: a test failed once and passed on the re-run, and the servers' logs
+      # held only their start-up lines, so the cause could not be told. The servers log at debug level now, and
+      # Complement puts the log of a failing test into the results artifact.
       - name: Run Complement
         env:
           TIMEOUT: 75m
+          MATRIX_DEBUG: failing
         run: scripts/complement.sh || echo "Complement exited with $?"
 
       - name: Summarise results

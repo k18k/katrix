@@ -13,7 +13,8 @@
 # complement-results.json); feed them to `node complement/status.ts` to update the README.
 #
 # Environment: COMPLEMENT_REF, OUT, TIMEOUT (default 90m), PARALLEL (default 2),
-# MATRIX_DEBUG=1 (print server debug logs of failing tests), CACHE_VOLUME, GO_IMAGE.
+# MATRIX_DEBUG=1 (server debug logs, printed for every test) or MATRIX_DEBUG=failing (printed
+# for failing tests only, as CI runs it), CACHE_VOLUME, GO_IMAGE.
 set -e
 root=$(cd "$(dirname "$0")/.." && pwd)
 # The image is built from the repository root (npm workspaces share one lockfile).
@@ -33,11 +34,13 @@ docker build -q -t "$image" -f "$root/complement/Dockerfile" "$repo" >/dev/null
 docker run --rm --entrypoint node "$image" -e 'import("/app/packages/server/src/index.ts").catch((e) => { console.error("The homeserver does not load:", e.message); process.exit(1); })'
 
 # Variables prefixed PASS_ reach the homeserver containers (without the prefix). The homeservers
-# reach Complement through their gateway (see complement/entrypoint.sh). MATRIX_DEBUG=1 prints
-# server debug logs (shown by Complement for failing tests).
+# reach Complement through their gateway (see complement/entrypoint.sh). With MATRIX_DEBUG the
+# servers write debug logs; Complement prints a server's log when a test fails, and for every test
+# unless MATRIX_DEBUG=failing.
 debug_env="-e COMPLEMENT_SHARE_ENV_PREFIX=PASS_ -e PASS_COMPLEMENT_HOST_VIA_GATEWAY=1"
 if [ -n "$MATRIX_DEBUG" ]; then
-  debug_env="$debug_env -e PASS_MATRIX_DEBUG=1 -e COMPLEMENT_ALWAYS_PRINT_SERVER_LOGS=1"
+  debug_env="$debug_env -e PASS_MATRIX_DEBUG=1"
+  [ "$MATRIX_DEBUG" = failing ] || debug_env="$debug_env -e COMPLEMENT_ALWAYS_PRINT_SERVER_LOGS=1"
 fi
 
 status=0
