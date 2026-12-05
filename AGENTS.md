@@ -13,6 +13,7 @@ Katrix is an npm workspace: a Matrix homeserver as a Node.js library, a client S
 | `.changeset/` | release notes waiting for the next release |
 | `scripts/release-github.ts` | pushes each build to its branch with a tag per version |
 | [`docs/rules.md`](docs/rules.md) | the rules every change follows |
+| [`docs/map/`](docs/map/AGENTS.md) | a map of the source: what each part is, why, and what a change to it hits |
 | `.github/workflows/` | CI (with Complement), the load test, the release |
 
 ## Route by the task
@@ -22,6 +23,7 @@ Katrix is an npm workspace: a Matrix homeserver as a Node.js library, a client S
 | changing any code | [docs/rules.md](docs/rules.md), then the package's README |
 | you found a bug or a vulnerability | [docs/rules.md](docs/rules.md): an issue first, then one commit per finding |
 | users will notice the change | [docs/rules.md](docs/rules.md): a changeset in the same commit |
+| what a part is, or what a change would hit | [docs/map/AGENTS.md](docs/map/AGENTS.md), then its change-impact index |
 | running or checking things | the commands in the root [README.md](README.md) |
 | developing, releasing, Complement, the load test | [packages/server/README.md](packages/server/README.md), under Development |
 | what an application may call on the homeserver | [packages/server/README.md](packages/server/README.md), under Administration; `packages/server/test/api/embedding.test.ts` pins it |
