@@ -201,6 +201,26 @@ test("relations: bundled edits, edit validity, one reaction per sender and key",
   assert.deepEqual(room.reactions("$a1"), [{ key: "👍", count: 2, senders: ["@al:x", "@me:x"], myEventId: "$r3" }]);
 });
 
+test("threads: the latest reply is the last in the timeline, also when timestamps tie (#154)", () => {
+  const room = new Room("!r:x", ME, "join");
+  const reply = (id: string, text: string) =>
+    new MatrixEvent({
+      type: "m.room.message",
+      event_id: id,
+      sender: "@al:x",
+      room_id: "!r:x",
+      origin_server_ts: 1000,
+      content: { msgtype: "m.text", body: text, "m.relates_to": { rel_type: "m.thread", event_id: "$root" } },
+    });
+  // The first reply has the larger event ID: by timestamp and ID it would be the newer one.
+  const replies = [reply("$z", "first"), reply("$a", "second")];
+  room.timeline.append(replies);
+  for (const e of replies) room.applyRelations(e);
+  const summary = room.threadSummary("$root");
+  assert.equal(summary?.count, 2);
+  assert.equal(summary?.latestEvent?.eventId, "$a");
+});
+
 test("parseV3: state_after (use_state_after) replaces state and is applied after the timeline", () => {
   const res = parseV3(
     {

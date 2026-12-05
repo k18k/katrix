@@ -101,7 +101,7 @@ export class Room {
         | { "m.thread"?: { count?: number; latest_event?: MatrixEvent["wire"]; current_user_participated?: boolean } }
         | undefined
     )?.["m.thread"];
-    const local = this.relations.threadReplies(rootId);
+    const local = this.threadReplies(rootId);
     if (!bundled && local.length === 0) return undefined;
     const latestLocal = local[local.length - 1];
     const bundledLatest = bundled?.latest_event ? new MatrixEvent({ ...bundled.latest_event, room_id: this.roomId }) : undefined;
@@ -119,6 +119,14 @@ export class Room {
       participated:
         bundled?.current_user_participated === true || local.some((e) => e.sender === this.myUserId) || root?.sender === this.myUserId,
     };
+  }
+
+  // https://github.com/k18k/katrix/issues/154: replies were ordered by timestamp and then event ID, so of two replies
+  // stamped with the same millisecond the older one was the thread's latest half the time. The timeline has the
+  // server's order, which its bundled latest event follows; a reply that is not in the timeline counts as older.
+  private threadReplies(rootId: string) {
+    const position = new Map(this.timeline.events.map((e, i) => [e, i]));
+    return this.relations.threadReplies(rootId).sort((a, b) => (position.get(a) ?? -1) - (position.get(b) ?? -1));
   }
 
   /** The thread roots seen in this room (fetch the full list with MatrixClient.fetchThreads). */

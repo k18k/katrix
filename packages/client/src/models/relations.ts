@@ -121,7 +121,7 @@ export class Relations {
     return [...groups.values()].sort((a, b) => b.count - a.count || (a.key < b.key ? -1 : 1));
   }
 
-  /** The thread replies that arrived here, oldest first. */
+  /** The thread replies that arrived here, oldest first by timestamp (the room orders those in its timeline, #154). */
   threadReplies(rootId: string) {
     return [...(this.threads.get(rootId) ?? [])].filter((e) => !e.isRedacted()).sort((a, b) => (newer(a, b) ? 1 : -1));
   }
