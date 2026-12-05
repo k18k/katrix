@@ -36,4 +36,4 @@ The method copies its scripts into a `_tools/` folder of the workspace. Here the
 
 ## What is not mapped
 
-`apps/`, the test harnesses under `packages/server/{complement,interop,loadtest}`, the audit bot, VoIP, media, spaces, search, application services and the OAuth server have no verified card. Stubs name the owning file where one exists.
+`apps/`, the test harnesses under `packages/server/{complement,interop,loadtest}`, the audit bot, VoIP, media, spaces, search, application services, key backup and the client's verification, cross-signing and calls have no card. A new card starts as a copy of a template with `status: stub`.

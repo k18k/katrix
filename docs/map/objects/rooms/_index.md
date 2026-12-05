@@ -2,7 +2,7 @@
 # Rooms
 
 - [Membership](membership.md) - joining, inviting, leaving, kicking and banning, local or over federation (verified)
-- [Partial state (faster joins, MSC3902)](partial-state.md) - rooms joined before their full state is known, and completing them (stub)
+- [Partial state (faster joins, MSC3902)](partial-state.md) - rooms joined before their full state is known, and completing them (verified)
 - [Room caches](room-caches.md) - what the room service keeps in memory and how it is invalidated (verified)
 - [Room service](room-service.md) - hs.rooms: reading events and state, checking and sending events (verified)
 - [Room state: snapshots and current state](room-state.md) - how the state after each event and the room's current state are stored (verified)

@@ -5,5 +5,5 @@
 - [Per-user inbox (proof of concept)](inbox.md) - rows per member written when an event is stored; off by default (verified)
 - [Notifier](notifier.md) - wakes waiting /sync requests, on every instance, once a change is visible (verified)
 - [Push and unread counts](push.md) - evaluates push rules for each stored event; notifications and unread counts (verified)
-- [Sliding sync (MSC4186)](sliding-sync.md) - the list-based sync endpoint and its per-connection state (stub)
+- [Sliding sync (MSC4186)](sliding-sync.md) - the list-based sync endpoint and its per-connection state (verified)
 - [/sync (v3)](sync-v3.md) - the long-polling endpoint clients get all changes from (verified)

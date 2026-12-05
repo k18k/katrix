@@ -2,5 +2,5 @@
 # Federation
 
 - [Federation service](federation-service.md) - hs.federation: receiving and sending events and EDUs between servers (verified)
-- [Server key ring](key-ring.md) - fetching and caching other servers' signing keys (stub)
-- [Transaction sender](transaction-sender.md) - the per-destination outbound queue with backoff (stub)
+- [Server key ring](key-ring.md) - fetching, checking and caching other servers' signing keys (verified)
+- [Transaction sender](transaction-sender.md) - the per-destination outbound queue with backoff (verified)

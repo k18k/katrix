@@ -3,6 +3,6 @@
 
 - [Admin service](admin-service.md) - hs.admin: what an operator or an embedding application does to accounts and rooms (verified)
 - [Sessions and access tokens](auth-sessions.md) - hs.auth: devices, access and refresh tokens, login tokens (verified)
-- [Device keys and cross-signing (server side)](e2ee-keys.md) - key upload, query and claim, device-list changes (stub)
-- [Built-in OAuth 2.0 server](oauth-server.md) - the authorization server for next-generation auth (MSC3861) (stub)
-- [Single sign-on](sso.md) - login through OpenID Connect providers (stub)
+- [Device keys and cross-signing (server side)](e2ee-keys.md) - key upload, query and claim, device-list changes (verified)
+- [Built-in OAuth 2.0 server](oauth-server.md) - the homeserver's own authorization server for the spec's OAuth 2.0 API (verified)
+- [Single sign-on](sso.md) - login through OpenID Connect or OAuth 2.0 providers such as GitHub (verified)

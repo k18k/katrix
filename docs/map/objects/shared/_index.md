@@ -2,4 +2,4 @@
 # Shared
 
 - [ClientEndpoints](client-endpoints.md) - one map of Client-Server API endpoints to their request and response types (verified)
-- [M and UNSTABLE](matrix-identifiers.md) - the Matrix identifiers (m.room.member, ...) as one readonly object (stub)
+- [M and UNSTABLE](matrix-identifiers.md) - the Matrix identifiers (m.room.member, ...) as one frozen object (verified)
