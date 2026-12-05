@@ -458,6 +458,8 @@ export function registerRoomRoutes(r: Router) {
     }
     const ev = await hs.rooms.getEvent(eventId);
     if (!ev || ev.pdu.room_id !== roomId) throw errors.notFound("Event not found");
+    // PoC: the room is read up to here (core/inbox.ts keeps the unread counts).
+    if (hs.config.inbox) hs.inbox.markRead(s.userId, roomId);
     await hs.streams.write((stream) =>
       hs.db.upsert("receipts", {
         room_id: roomId,

@@ -1001,6 +1001,9 @@ export class RoomService {
         }
       }
 
+      // PoC: each local member's copy of the room's state follows (core/inbox.ts).
+      if (!backfill && this.hs.config.inbox && stateChanges.length)
+        await this.hs.inbox.stateChanged(roomId, stateChanges, newState, stream);
       if (!backfill) {
         const storedEvent = this.eventCache.get(eventId)!;
         try {

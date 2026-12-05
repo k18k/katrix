@@ -39,6 +39,7 @@ services:
       CLUSTER: ${CLUSTER:-1}
       MAX_CONCURRENT_SYNCS: ${MAX_CONCURRENT_SYNCS:-}
       LOCK_STATS: ${LOCK_STATS:-1}
+      INBOX: ${INBOX:-1}
     depends_on:
       postgres:
         condition: service_healthy

@@ -387,9 +387,10 @@ async function changesSince(
   // When the log knows every change after the token, a room it names had a new event: asking the database only confirmed
   // it, once per sync. A room whose event came after `p.to` is built for nothing and sends nothing.
   const eventRooms = mayHaveChanged("roomEvents", joined);
-  const knownEventRooms = logs?.roomEvents.knowsAfter(since) ? eventRooms : [];
+  // PoC: with inboxes, the rooms with new events are those with rows in the user's inbox (the caller adds them).
+  const knownEventRooms = !hs.config.inbox && logs?.roomEvents.knowsAfter(since) ? eventRooms : [];
   const rows = await readGroups(hs.db, {
-    events: (knownEventRooms.length ? [] : chunks(eventRooms)).map(
+    events: (hs.config.inbox || knownEventRooms.length ? [] : chunks(eventRooms)).map(
       (chunk) => ({ model: "events", opts: { where: [inRooms(chunk), ...range], fields: ["room_id"] } }) satisfies ModelQuery<"events">,
     ),
     receipts: chunks(mayHaveChanged("roomReceipts", joined)).map(
@@ -418,6 +419,50 @@ async function changesSince(
   for (const r of accountRows) if (r.room_id) touched.add(r.room_id);
   const accountData = Map.groupBy(accountRows, (r) => r.room_id);
   return { touched, receipts, accountData, memberChanges: rows.members };
+}
+
+/**
+ * PoC: a joined room's section from the user's inbox: the rows are the timeline, and nothing is looked up to decide what
+ * the user may see or what changed (that was decided when the rows were written).
+ */
+async function inboxRoom(
+  hs: Homeserver,
+  p: SyncParams,
+  room: {
+    roomId: string;
+    initial: boolean;
+    rows: RowOf<"user_inbox_events">[];
+    states: RowOf<"user_inbox_states">[];
+    ephemeral: Awaited<ReturnType<typeof roomEphemeral>>;
+    accountData: Awaited<ReturnType<typeof accountData>>;
+  },
+) {
+  const tf = p.filter.room?.timeline;
+  const limit = tf?.limit ?? 10;
+  const stored = await hs.rooms.getEvents(room.rows.map((r) => r.event_id));
+  const wanted = room.rows.flatMap((r) => {
+    const ev = stored.get(r.event_id);
+    return ev && matchesFilter(tf, ev.pdu) && !p.ignored.has(ev.pdu.sender) ? [ev] : [];
+  });
+  const events = limit > 0 ? wanted.slice(-limit) : [];
+  if (!room.initial && !events.length && !room.ephemeral.length && !room.accountData.length) return null;
+  const inTimeline = new Set(events.map((e) => e.pdu.event_id));
+  const statePdus = await hs.rooms.getPdus(room.states.map((r) => r.event_id));
+  const state = [...statePdus.values()].filter((e) => !inTimeline.has(e.event_id) && matchesFilter(p.filter.room?.state, e));
+  const stateEvents = { events: state.map((e) => toClientEvent(e, { includeRoomId: false })) };
+  const changesSummary = events.some((e) => e.pdu.state_key !== undefined && SUMMARY_TYPES.has(e.pdu.type));
+  return {
+    timeline: {
+      events: events.map((e) => hs.rooms.formatEvent(e, p.session, { includeRoomId: false })),
+      limited: room.initial || events.length < wanted.length,
+      prev_batch: `s${events.length ? events[0].stream - 1 : p.to}`,
+    },
+    ...(p.useStateAfter ? { [p.stateAfterKey ?? "state_after"]: stateEvents } : { state: stateEvents }),
+    ephemeral: { events: room.ephemeral },
+    account_data: { events: room.accountData },
+    ...(room.initial || changesSummary ? { summary: await roomSummary(hs, room.roomId, p.session.userId) } : {}),
+    unread_notifications: hs.inbox.unreadCounts(p.session.userId, room.roomId),
+  } satisfies JoinedRoom;
 }
 
 /** Presence or device-list changes after a token read without a user filter, at most (#44). */
@@ -514,6 +559,14 @@ async function buildSync(hs: Homeserver, p: SyncParams) {
   const ignoredUsers = ignoredRows[0]?.content.ignored_users;
   p = { ...p, ignored: new Set(isObject(ignoredUsers) ? Object.keys(ignoredUsers) : []) };
   const changes = incremental ? await changesSince(hs, p, memberships, since, accountRows) : null;
+  // PoC: the user's inbox since the token (or its newest rows, for a first sync): the events to send, by room.
+  const inbox = !hs.config.inbox
+    ? null
+    : incremental
+      ? await hs.inbox.since(userId, since, p.to)
+      : await hs.inbox.latest(userId, p.to, 500);
+  let inboxStates = hs.config.inbox && !incremental ? await hs.inbox.states(userId) : null;
+  if (inbox && changes) for (const roomId of inbox.keys()) changes.touched.add(roomId);
   // Membership changes since the token in the user's rooms: needed for presence, profiles and
   // device lists alike, so read once for this request.
   let memberChangesRead: Promise<RowOf<"memberships">[]> | null = changes ? Promise.resolve(changes.memberChanges) : null;
@@ -585,6 +638,17 @@ async function buildSync(hs: Homeserver, p: SyncParams) {
       since === null || p.fullState || m.stream > since || (completedAt !== null && completedAt > since && completedAt <= p.to);
     // The summary is built from the room's whole state. It is sent with a room's first sync and whenever the events sent
     // could change it; clients keep the last one (as with Synapse, which sends it only then, and only with lazy loading).
+    if (inbox) {
+      if (initial) inboxStates ??= await hs.inbox.states(userId);
+      return inboxRoom(hs, p, {
+        roomId,
+        initial,
+        rows: inbox.get(roomId) ?? [],
+        states: initial ? (inboxStates?.get(roomId) ?? []) : [],
+        ephemeral: await roomEphemeral(hs, p, roomId, changes ? (changes.receipts.get(roomId) ?? []) : undefined),
+        accountData: await accountData(hs, p, roomId, changes ? (changes.accountData.get(roomId) ?? []) : undefined),
+      });
+    }
     const summaryRead = initial ? roomSummary(hs, roomId, userId) : null;
     const [{ timeline, state, stateAfter, timelineEvents }, ephemeral, roomAccountData, counts] = await Promise.all([
       roomTimeline(hs, p, roomId, initial ? null : since, p.to),

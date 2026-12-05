@@ -1,5 +1,6 @@
 import { M } from "@katrix/shared";
 import { PartialStateService } from "#core/partialstate.ts";
+import { InboxService } from "#core/inbox.ts";
 import { PolicyServers } from "#core/policy.ts";
 import { ThreepidService, type ThreepidOptions } from "#core/threepid.ts";
 import { IdentityServers } from "#core/identity.ts";
@@ -91,6 +92,8 @@ export interface HomeserverOptions {
    * wait in the process instead of queueing their database reads ahead of everything else.
    */
   maxConcurrentSyncs?: number;
+  /** PoC: /sync reads per-user inboxes filled at write time (core/inbox.ts). */
+  inbox?: boolean;
   /**
    * Enables `/preview_url`. Off by default because it makes the server fetch arbitrary URLs.
    * Private/internal addresses stay blocked unless `allowPrivateAddresses` is set.
@@ -164,6 +167,7 @@ export interface ResolvedConfig {
   accessTokenLifetimeMs: number | null;
   maxSyncTimeoutMs: number;
   maxConcurrentSyncs: number;
+  inbox: boolean;
   urlPreviews: { allowPrivateAddresses: boolean } | null;
   serverNotices: Required<ServerNoticesOptions>;
   thumbnailer: Thumbnailer | null;
@@ -212,6 +216,7 @@ export class Homeserver extends EventEmitter {
   readonly keys: KeyService;
   readonly typing: TypingService;
   readonly push: PushService;
+  readonly inbox: InboxService;
   readonly rateLimits: RateLimits;
   readonly admin: AdminService;
   readonly oauth: OAuthDelegation | null;
@@ -270,6 +275,7 @@ export class Homeserver extends EventEmitter {
       // SQLite, with sends still at 35 ms and 11 ms.
       // https://github.com/k18k/katrix/issues/52
       maxConcurrentSyncs: Math.max(1, options.maxConcurrentSyncs ?? 16),
+      inbox: options.inbox ?? false,
       urlPreviews: options.urlPreviews
         ? { allowPrivateAddresses: typeof options.urlPreviews === "object" && !!options.urlPreviews.allowPrivateAddresses }
         : null,
@@ -312,6 +318,7 @@ export class Homeserver extends EventEmitter {
     this.keys = new KeyService(this);
     this.typing = new TypingService(this);
     this.push = new PushService(this);
+    this.inbox = new InboxService(this);
     this.admin = new AdminService(this);
     this.oauth = options.oauth ? new OAuthDelegation(this, options.oauth) : null;
     if (options.oauthServer && options.oauth) throw new Error("`oauthServer` and `oauth` (delegated OAuth) cannot be used together");
