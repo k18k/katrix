@@ -24,6 +24,7 @@ export const CONFORMANCE_SCHEMA: Schema = {
       owner: { type: "string" },
       id: { type: "number" },
       label: { type: "string", required: false },
+      rank: { type: "number", required: false },
       flag: { type: "boolean" },
       data: { type: "json" },
     },
@@ -37,6 +38,7 @@ const item = (owner: string, id: number, extra: Record<string, unknown> = {}) =>
   owner,
   id,
   label: null,
+  rank: null,
   flag: false,
   data: {},
   ...extra,
@@ -64,6 +66,7 @@ export const adapterConformance: ConformanceCheck[] = [
         owner: "ünïcode ✓",
         id: Number.MAX_SAFE_INTEGER,
         label: null,
+        rank: null,
         flag: true,
         data: { a: [1, "two", null], b: { c: true } },
       };
@@ -122,6 +125,21 @@ export const adapterConformance: ConformanceCheck[] = [
         [4],
       );
       assert.deepEqual(await where([{ field: "label", value: null }]), []);
+    },
+  },
+  {
+    // https://github.com/k18k/katrix/issues/144: the memory adapter compared an unset field as 0, so `lt` and `lte`
+    // matched rows that an SQL database leaves out.
+    name: "a range operator does not match a field that is not set",
+    async run(db) {
+      await db.create(T, item("a", 1, { rank: 5 }));
+      await db.create(T, item("a", 2));
+      const where = async (w: WhereClause[]) => ids(await db.findMany(T, { where: w }));
+      for (const operator of ["lt", "lte", "gt", "gte"] as const) {
+        assert.deepEqual(await where([{ field: "rank", operator, value: operator.startsWith("l") ? 9 : 0 }]), [1], operator);
+      }
+      assert.equal(await db.delete(T, [{ field: "rank", operator: "lt", value: 9 }]), 1);
+      assert.deepEqual(ids(await db.findMany(T)), [2]);
     },
   },
   {

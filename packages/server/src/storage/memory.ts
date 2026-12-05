@@ -1,6 +1,15 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { DatabaseAdapter, FindManyOptions, Row, Schema, WhereClause } from "#storage/types.ts";
 
+// https://github.com/k18k/katrix/issues/144: range operators compared with JavaScript's, which read a field that is not set
+// as 0, so `lt` matched rows an SQL database leaves out. Only two numbers or two strings have an order now.
+/** The order of two stored values: of numbers and of strings. Anything else (a `null` among them) has none, as in SQL. */
+function compare(a: unknown, b: unknown) {
+  if (typeof a === "number" && typeof b === "number") return a - b;
+  if (typeof a === "string" && typeof b === "string") return a < b ? -1 : a > b ? 1 : 0;
+  return Number.NaN;
+}
+
 export function matches(row: Row, where: WhereClause[] = []) {
   for (const w of where) {
     const v = row[w.field] ?? null;
@@ -13,16 +22,16 @@ export function matches(row: Row, where: WhereClause[] = []) {
         if (v === target) return false;
         break;
       case "lt":
-        if (!(v < (target as any))) return false;
+        if (!(compare(v, target) < 0)) return false;
         break;
       case "lte":
-        if (!(v <= (target as any))) return false;
+        if (!(compare(v, target) <= 0)) return false;
         break;
       case "gt":
-        if (!(v > (target as any))) return false;
+        if (!(compare(v, target) > 0)) return false;
         break;
       case "gte":
-        if (!(v >= (target as any))) return false;
+        if (!(compare(v, target) >= 0)) return false;
         break;
       case "in":
         if (!(target as unknown[]).includes(v)) return false;
@@ -78,7 +87,7 @@ export function memoryAdapter() {
         if (opts.sortBy) {
           const { field, direction } = opts.sortBy;
           const dir = direction === "asc" ? 1 : -1;
-          rows.sort((a, b) => (a[field] < b[field] ? -dir : a[field] > b[field] ? dir : 0));
+          rows.sort((a, b) => dir * (compare(a[field], b[field]) || 0));
         }
         if (opts.limit !== undefined) rows = rows.slice(0, opts.limit);
         if (opts.fields?.length) return rows.map((r) => Object.fromEntries(opts.fields!.map((f) => [f, structuredClone(r[f] ?? null)])));
