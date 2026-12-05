@@ -10,6 +10,9 @@ export {
 } from "#http/adapters.ts";
 export { handleRequest } from "#http/handler.ts";
 export { MatrixError } from "#core/errors.ts";
+// Room creation and history visibility, as functions of a homeserver (they were methods of homeserver.rooms).
+export { createRoom } from "#core/createroom.ts";
+export { canPeek, filterVisible } from "#core/visibility.ts";
 export { M, UNSTABLE } from "@katrix/shared";
 // The spec types shared with @katrix/client: events, endpoint requests and responses.
 export type * from "@katrix/shared/types";
