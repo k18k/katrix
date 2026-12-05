@@ -2,6 +2,7 @@ import {
   isCrossSigningKey,
   isDeviceKeys,
   isObject,
+  isOneTimeKey,
   UNSTABLE,
   type CrossSigningKey,
   type DeviceKeys,
@@ -53,9 +54,9 @@ export class KeyService {
       const dk = body.device_keys;
       if (!isObject(dk) || dk.user_id !== userId || dk.device_id !== deviceId)
         throw errors.invalidParam("device_keys do not match this device");
-      if (!Array.isArray(dk.algorithms) || !isObject(dk.keys) || !isObject(dk.signatures)) {
-        throw errors.badJson("device_keys must contain algorithms, keys and signatures");
-      }
+      // https://github.com/k18k/katrix/issues/145: keys were stored after a look at a few fields and handed on as the
+      // spec's key objects. They are checked in full where they arrive, here and in uploadCrossSigning.
+      if (!isDeviceKeys(dk)) throw errors.badJson("device_keys must contain algorithms, keys and signatures");
       const existing = await this.hs.db.findOne("device_keys", [
         { field: "user_id", value: userId },
         { field: "device_id", value: deviceId },
@@ -74,6 +75,7 @@ export class KeyService {
     if (isObject(body.one_time_keys)) {
       for (const [fullId, key] of Object.entries(body.one_time_keys)) {
         const [algorithm] = fullId.split(":");
+        if (!isOneTimeKey(key)) throw errors.badJson(`One time key ${fullId} is neither a key nor a signed key`);
         const existing = await this.hs.db.findOne("one_time_keys", [...device, { field: "key_id", value: fullId }]);
         if (existing) {
           if (JSON.stringify(existing.key) !== JSON.stringify(key)) throw errors.invalidParam(`One time key ${fullId} already exists`);
@@ -98,6 +100,7 @@ export class KeyService {
     if (isObject(fallbackKeys)) {
       for (const [fullId, key] of Object.entries(fallbackKeys)) {
         const [algorithm] = fullId.split(":");
+        if (!isOneTimeKey(key)) throw errors.badJson(`Fallback key ${fullId} is neither a key nor a signed key`);
         const existing = await this.hs.db.findOne("fallback_keys", [...device, { field: "algorithm", value: algorithm }]);
         // Re-uploading the current key keeps its "used" flag.
         if (existing && existing.key_id === fullId && JSON.stringify(existing.key) === JSON.stringify(key)) continue;
@@ -319,7 +322,7 @@ export class KeyService {
     for (const type of ["master", "self_signing", "user_signing"]) {
       const key = body[`${type}_key`];
       if (key === undefined) continue;
-      if (!isObject(key) || key.user_id !== userId || !isObject(key.keys)) throw errors.invalidParam(`Invalid ${type}_key`);
+      if (!isCrossSigningKey(key) || key.user_id !== userId) throw errors.invalidParam(`Invalid ${type}_key`);
       await this.hs.streams.write((stream) => this.hs.db.upsert("cross_signing_keys", { user_id: userId, key_type: type, key, stream }));
     }
     await this.markDeviceListChanged(userId);

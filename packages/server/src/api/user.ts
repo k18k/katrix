@@ -402,6 +402,8 @@ export function registerUserRoutes(r: Router) {
           }
           for (const deviceId of targets) {
             const content = devices[deviceId] ?? devices["*"];
+            // https://github.com/k18k/katrix/issues/145: content that is not an object is not an event's content.
+            if (!isObject(content)) continue;
             await hs.streams.write((stream) =>
               hs.db.create("to_device", {
                 stream,

@@ -1,4 +1,5 @@
 import {
+  isCrossSigningKey,
   isObject,
   isOneTimeKey,
   isSignatures,
@@ -816,7 +817,8 @@ export class FederationService {
         if (typeof userId !== "string" || domainOf(userId) !== origin) return;
         for (const type of ["master", "self_signing"]) {
           const key = content[`${type}_key`];
-          if (isObject(key))
+          // https://github.com/k18k/katrix/issues/145: any object was stored as the user's cross-signing key.
+          if (isCrossSigningKey(key))
             await this.hs.streams.write((stream) =>
               this.hs.db.upsert("cross_signing_keys", { user_id: userId, key_type: type, key, stream }),
             );
@@ -836,15 +838,11 @@ export class FederationService {
           if (targets.includes("*"))
             targets = (await this.hs.db.findMany("devices", { where: [{ field: "user_id", value: userId }] })).map((d) => d.device_id);
           for (const deviceId of targets) {
+            const message = devices[deviceId] ?? devices["*"];
+            // https://github.com/k18k/katrix/issues/145: content that is not an object is not an event's content.
+            if (!isObject(message)) continue;
             await this.hs.streams.write((stream) =>
-              this.hs.db.create("to_device", {
-                stream,
-                user_id: userId,
-                device_id: deviceId,
-                sender,
-                type,
-                content: devices[deviceId] ?? devices["*"],
-              }),
+              this.hs.db.create("to_device", { stream, user_id: userId, device_id: deviceId, sender, type, content: message }),
             );
           }
           recipients.add(userId);
