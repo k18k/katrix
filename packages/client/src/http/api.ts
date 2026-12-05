@@ -1,5 +1,6 @@
 import { describeError, noopLogger, type Logger } from "../util/logger.ts";
 import { encodeQuery, type QueryValue } from "../util/query.ts";
+import { withoutTrailing } from "../util/text.ts";
 import { abortError, clearTimer, isAbortError, newAbortController, setTimer, sleep, type AbortSignalLike } from "../platform.ts";
 import type { HttpAdapter } from "./adapter.ts";
 import { ConnectionError, MatrixError } from "./errors.ts";
@@ -71,7 +72,9 @@ export class MatrixHttpApi {
   private readonly logger: Logger;
 
   constructor(opts: { baseUrl: string; http: HttpAdapter; tokens?: TokenProvider; logger?: Logger }) {
-    this.baseUrl = opts.baseUrl.replace(/\/+$/, "");
+    // https://github.com/k18k/katrix/issues/150 (ReDoS, CWE-1333): /\/+$/ took quadratic time on a prepared URL, which
+    // can come from a discovery document or from what a user pasted.
+    this.baseUrl = withoutTrailing(opts.baseUrl, "/");
     this.http = opts.http;
     this.tokens = opts.tokens;
     this.logger = opts.logger ?? noopLogger;

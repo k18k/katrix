@@ -134,3 +134,13 @@ test("query parameters are encoded without URLSearchParams; path segments with p
     "https://hs.example/_matrix/client/v3/rooms/!a%20b%2Fc%3Ax/messages?dir=b&from=t%261&limit=5&via=a.org&via=b.org",
   );
 });
+
+// https://github.com/k18k/katrix/issues/150
+test("the base URL loses its trailing slashes, however many slashes it holds", () => {
+  const http = mockHttp(() => ({ status: 200, body: {} }));
+  assert.equal(new MatrixHttpApi({ baseUrl: "https://hs.example///", http }).baseUrl, "https://hs.example");
+  const started = performance.now();
+  const prepared = `https://hs.example${"/".repeat(200_000)}x`;
+  assert.equal(new MatrixHttpApi({ baseUrl: prepared, http }).baseUrl, prepared);
+  assert.ok(performance.now() - started < 100);
+});
