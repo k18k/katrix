@@ -1,3 +1,4 @@
+import { filterVisible } from "#core/visibility.ts";
 import { isObject, M } from "@katrix/shared";
 import { MatrixError, errors } from "#core/errors.ts";
 import type { Homeserver } from "#homeserver.ts";
@@ -32,7 +33,7 @@ export async function isSubscribed(hs: Homeserver, userId: string, roomId: strin
 async function visibleEvent(ctx: RequestContext, userId: string, roomId: string, eventId: string) {
   const ev = await ctx.hs.rooms.getEvent(eventId);
   if (!ev || ev.pdu.room_id !== roomId) return null;
-  const [visible] = await ctx.hs.rooms.filterVisible(userId, roomId, [ev]);
+  const [visible] = await filterVisible(ctx.hs, userId, roomId, [ev]);
   return visible ?? null;
 }
 

@@ -1,3 +1,4 @@
+import { canPeek, filterVisible } from "#core/visibility.ts";
 import { isValidRoomId } from "@katrix/shared";
 import { errors } from "#core/errors.ts";
 import { toClientEvent } from "#core/events.ts";
@@ -134,7 +135,7 @@ export function registerLegacyRoutes(r: Router) {
       handler: async (ctx) => {
         const s = ctx.session;
         const ev = await ctx.hs.rooms.getEvent(ctx.params.eventId);
-        if (!ev || !(await ctx.hs.rooms.filterVisible(s.userId, ev.pdu.room_id, [ev])).length) throw errors.notFound("Event not found");
+        if (!ev || !(await filterVisible(ctx.hs, s.userId, ev.pdu.room_id, [ev])).length) throw errors.notFound("Event not found");
         return ctx.hs.rooms.formatEvent(ev, viewerOf(s), { includeRoomId: true });
       },
     }),
@@ -156,7 +157,7 @@ export function registerLegacyRoutes(r: Router) {
         let roomIds: string[];
         if (peekRoom !== null) {
           if (!isValidRoomId(peekRoom)) throw errors.invalidParam("Invalid room ID");
-          const { joined, worldReadable } = await hs.rooms.canPeek(peekRoom, s.userId);
+          const { joined, worldReadable } = await canPeek(hs, peekRoom, s.userId);
           if (!joined && !worldReadable) throw errors.forbidden("You cannot peek into this room");
           roomIds = [peekRoom];
         } else {

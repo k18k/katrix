@@ -1,3 +1,4 @@
+import { createRoom } from "#core/createroom.ts";
 import { isValidRoomId, isValidUserId, M, stringOrUndefined, UNSTABLE } from "@katrix/shared";
 import { randomString } from "#core/crypto.ts";
 import { MatrixError } from "#core/errors.ts";
@@ -99,7 +100,7 @@ export class AdminRoomService {
       if (!(await this.hs.db.findOne("users", [{ field: "user_id", value: this.botUserId }]))) {
         await createUser(this.hs, this.options.botLocalpart, { displayname: this.options.botDisplayName, admin: true });
       }
-      const { room_id } = await this.hs.rooms.createRoom(this.botUserId, {
+      const { room_id } = await createRoom(this.hs, this.botUserId, {
         preset: "private_chat",
         name: this.options.roomName,
         topic: "Server administration. Type 'help' for commands.",

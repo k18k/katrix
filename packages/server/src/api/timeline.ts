@@ -1,3 +1,4 @@
+import { filterVisible } from "#core/visibility.ts";
 import { isObject, M } from "@katrix/shared";
 import type { WhereClause } from "#storage/types.ts";
 import { errors } from "#core/errors.ts";
@@ -119,7 +120,8 @@ export async function paginate(
       .filter(({ pos }) => !cursor || (back ? cmp(pos, cursor) < 0 : cmp(pos, cursor) > 0))
       .sort((a, b) => (back ? cmp(b.pos, a.pos) : cmp(a.pos, b.pos)));
     if (stored.length === 0) return { events: out, end: null };
-    const visible = await hs.rooms.filterVisible(
+    const visible = await filterVisible(
+      hs,
       userId,
       roomId,
       stored.map((x) => x.ev),
@@ -162,7 +164,7 @@ async function relations(ctx: RequestContext) {
     if (ctx.params.relType && rel.rel_type !== ctx.params.relType) continue;
     if (ctx.params.eventType && row.type !== ctx.params.eventType) continue;
     const stored = hs.rooms.rowToStored(row);
-    if ((await hs.rooms.filterVisible(s.userId, roomId, [stored])).length === 0) continue;
+    if ((await filterVisible(hs, s.userId, roomId, [stored])).length === 0) continue;
     if (matches.length >= limit) {
       next = dir === "b" ? matches[matches.length - 1].stream - 1 : matches[matches.length - 1].stream;
       break;
@@ -202,7 +204,7 @@ async function threads(ctx: RequestContext) {
     const root = await hs.rooms.getEvent(rootId);
     if (!root || root.pdu.room_id !== roomId) continue;
     if (include === "participated" && root.pdu.sender !== s.userId && !info.participants.has(s.userId)) continue;
-    if ((await hs.rooms.filterVisible(s.userId, roomId, [root])).length === 0) continue;
+    if ((await filterVisible(hs, s.userId, roomId, [root])).length === 0) continue;
     roots.push({ ev: root, stream: info.stream });
   }
   roots.sort((a, b) => b.stream - a.stream);
@@ -310,7 +312,7 @@ export function registerTimelineRoutes(r: Router) {
         await requireRoom(hs, ctx.params.roomId);
         const ev = await hs.rooms.getEvent(ctx.params.eventId);
         if (!ev || ev.pdu.room_id !== ctx.params.roomId) throw errors.notFound("Event not found");
-        const visible = await hs.rooms.filterVisible(s.userId, ctx.params.roomId, [ev]);
+        const visible = await filterVisible(hs, s.userId, ctx.params.roomId, [ev]);
         if (visible.length === 0) throw errors.notFound("Event not found");
         return hs.rooms.formatEvent(ev, viewerOf(s));
       },
@@ -328,7 +330,7 @@ export function registerTimelineRoutes(r: Router) {
         const roomId = ctx.params.roomId;
         await requireRoom(hs, roomId);
         const ev = await hs.rooms.getEvent(ctx.params.eventId);
-        if (!ev || ev.pdu.room_id !== roomId || (await hs.rooms.filterVisible(s.userId, roomId, [ev])).length === 0) {
+        if (!ev || ev.pdu.room_id !== roomId || (await filterVisible(hs, s.userId, roomId, [ev])).length === 0) {
           throw errors.notFound("Event not found");
         }
         const limit = Math.min(Math.max(Number.parseInt(ctx.query.get("limit") ?? "10", 10) || 10, 0), 100);
@@ -380,7 +382,7 @@ export function registerTimelineRoutes(r: Router) {
         for (const row of await eventsByTimestamp(hs, roomId, dir)) {
           const t = row.json.origin_server_ts;
           if (!(dir === "f" ? t >= ts : t <= ts)) continue;
-          const visible = await hs.rooms.filterVisible(s.userId, roomId, [hs.rooms.rowToStored(row)]);
+          const visible = await filterVisible(hs, s.userId, roomId, [hs.rooms.rowToStored(row)]);
           if (visible.length) {
             local = { event_id: row.event_id, origin_server_ts: t };
             break;

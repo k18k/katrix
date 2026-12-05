@@ -1,3 +1,4 @@
+import { filterVisible } from "#core/visibility.ts";
 import { isObject, M } from "@katrix/shared";
 import { errors } from "#core/errors.ts";
 import { getState } from "#core/authrules.ts";
@@ -91,7 +92,8 @@ export function registerSearchRoutes(r: Router) {
           }
           const visible = new Set(
             (
-              await hs.rooms.filterVisible(
+              await filterVisible(
+                hs,
                 s.userId,
                 roomId,
                 candidates.map((c) => c.ev),

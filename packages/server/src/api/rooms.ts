@@ -1,3 +1,5 @@
+import { createRoom } from "#core/createroom.ts";
+import { canPeek, filterVisible } from "#core/visibility.ts";
 import { isObject, isValidAlias, isValidRoomId, isValidUserId, M, UNSTABLE } from "@katrix/shared";
 import { MatrixError, errors } from "#core/errors.ts";
 import { getState, ownerOfStateKey, powerLevels, roomCreators, userLevel } from "#core/authrules.ts";
@@ -33,7 +35,7 @@ export async function requireRoom(hs: Homeserver, roomId: string) {
  */
 export async function visibleState(hs: Homeserver, roomId: string, userId: string) {
   await requireRoom(hs, roomId);
-  const { joined, worldReadable, membership } = await hs.rooms.canPeek(roomId, userId);
+  const { joined, worldReadable, membership } = await canPeek(hs, roomId, userId);
   if (joined || worldReadable) return hs.rooms.currentState(roomId);
   const row = await hs.db.findOne("memberships", [
     { field: "room_id", value: roomId },
@@ -131,7 +133,7 @@ async function upgradeRoom(hs: Homeserver, s: Session, roomId: string, newVersio
   const oldPl = toV12 ? { ...plContent, users: Object.fromEntries(Object.entries(oldUsers).filter(([u]) => !creators.has(u))) } : plContent;
   const level = userLevel(pl, s.userId);
   const override = toV12 ? oldPl : { ...oldPl, users: { ...oldUsers, [s.userId]: Number.isFinite(level) ? Math.max(level, 100) : 100 } };
-  const { room_id: newRoomId } = await hs.rooms.createRoom(s.userId, {
+  const { room_id: newRoomId } = await createRoom(hs, s.userId, {
     room_version: newVersion,
     creation_content: creationContent,
     initial_state: initialState,
@@ -193,7 +195,7 @@ export function registerRoomRoutes(r: Router) {
         if (s.isGuest) throw errors.forbidden("Guests cannot create rooms");
         await assertNotSuspended(ctx.hs, s);
         await ctx.rateLimit("createRoom");
-        const created = await ctx.hs.rooms.createRoom(s.userId, ctx.input);
+        const created = await createRoom(ctx.hs, s.userId, ctx.input);
         await ctx.hs.audit.record({ action: "room_create", actor: s.userId, target: created.room_id, ip: ctx.ip });
         return created;
       },
@@ -359,7 +361,7 @@ export function registerRoomRoutes(r: Router) {
             // the state visibleState allows with the state at any position, so a user who had left or been banned
             // could read the current member list of a private room. The event at `at` must now be visible to the
             // user under history visibility, as in /context and in Synapse.
-            if (!(await hs.rooms.filterVisible(s.userId, ctx.params.roomId, [hs.rooms.rowToStored(row)])).length) {
+            if (!(await filterVisible(hs, s.userId, ctx.params.roomId, [hs.rooms.rowToStored(row)])).length) {
               throw errors.forbidden("You may not view the room at this point");
             }
             state = await hs.rooms.stateAtSnapshot(row.state_snapshot);
@@ -389,7 +391,7 @@ export function registerRoomRoutes(r: Router) {
         const s = ctx.session;
         await requireRoom(ctx.hs, ctx.params.roomId);
         await ctx.hs.partialState.waitForFullState(ctx.params.roomId, ctx.request.signal);
-        const { joined: isJoined, worldReadable } = await ctx.hs.rooms.canPeek(ctx.params.roomId, s.userId);
+        const { joined: isJoined, worldReadable } = await canPeek(ctx.hs, ctx.params.roomId, s.userId);
         if (!isJoined && !worldReadable) throw errors.forbidden("You are not joined to this room");
         const state = await ctx.hs.rooms.currentState(ctx.params.roomId);
         const joined: Record<string, { display_name: unknown; avatar_url: unknown }> = {};
@@ -549,7 +551,7 @@ export function registerRoomRoutes(r: Router) {
     if (ctx.params.eventId) {
       const ev = await hs.rooms.getEvent(ctx.params.eventId);
       // Reporters must be able to see the event; otherwise pretend it does not exist.
-      if (!ev || ev.pdu.room_id !== roomId || !(await hs.rooms.filterVisible(s.userId, roomId, [ev])).length)
+      if (!ev || ev.pdu.room_id !== roomId || !(await filterVisible(hs, s.userId, roomId, [ev])).length)
         throw errors.notFound("Event not found");
     } else if ((await hs.rooms.membership(roomId, s.userId)) !== "join") {
       throw errors.notFound("Room not found");

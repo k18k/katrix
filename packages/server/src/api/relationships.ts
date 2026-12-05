@@ -1,3 +1,4 @@
+import { filterVisible } from "#core/visibility.ts";
 import { isObject, M } from "@katrix/shared";
 import { createHash } from "node:crypto";
 import { getState } from "#core/authrules.ts";
@@ -196,7 +197,7 @@ export function registerRelationshipRoutes(r: Router) {
           if (pdu.room_id !== roomId) return false;
           const ev = await hs.rooms.getEvent(pdu.event_id!);
           if (!ev) return true; // Outliers carry no state; room membership was checked above.
-          return (await hs.rooms.filterVisible(s.userId, roomId, [ev])).length > 0;
+          return (await filterVisible(hs, s.userId, roomId, [ev])).length > 0;
         };
 
         // Fill gaps from remote servers until the local view is complete (bounded).

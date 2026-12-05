@@ -1,3 +1,4 @@
+import { canPeek } from "#core/visibility.ts";
 import { M, stringOrUndefined, UNSTABLE } from "@katrix/shared";
 import { MatrixError } from "#core/errors.ts";
 import { longPoll } from "#api/longpoll.ts";
@@ -257,7 +258,7 @@ async function buildResponse(
     const info = infos.find((i) => i.roomId === roomId);
     if (!info) {
       // Subscriptions to rooms we are not in are allowed for world-readable rooms.
-      if (!(await hs.rooms.exists(roomId)) || !(await hs.rooms.canPeek(roomId, userId)).worldReadable) continue;
+      if (!(await hs.rooms.exists(roomId)) || !(await canPeek(hs, roomId, userId)).worldReadable) continue;
       infos.push({ roomId, membership: "leave", bump: 0, state: await hs.rooms.currentState(roomId) });
     }
     wanted.set(roomId, mergeConfig({ a: wanted.get(roomId), b: subscription }));

@@ -1,3 +1,4 @@
+import { filterVisible } from "#core/visibility.ts";
 import {
   isObject,
   M,
@@ -134,7 +135,7 @@ export async function roomTimeline(hs: Homeserver, p: SyncParams, roomId: string
     if (rows.length === 0) break;
     scanned.push(...rows);
     const stored = rows.map((r) => hs.rooms.rowToStored(r));
-    const visible = await hs.rooms.filterVisible(p.session.userId, roomId, stored);
+    const visible = await filterVisible(hs, p.session.userId, roomId, stored);
     const ok = new Map(visible.map((v) => [v.pdu.event_id, v]));
     let full = false;
     for (const raw of stored) {

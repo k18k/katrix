@@ -1,3 +1,4 @@
+import { createRoom } from "#core/createroom.ts";
 import { isObject, isValidUserId, LOCALPART_RE, M } from "@katrix/shared";
 import { errors } from "#core/errors.ts";
 import { randomString } from "#core/crypto.ts";
@@ -264,7 +265,7 @@ export class AdminService {
       const tags = tag?.content.tags;
       if (isObject(tags) && tags[M.SERVER_NOTICE]) return room.room_id;
     }
-    const { room_id } = await this.hs.rooms.createRoom(noticeUser, {
+    const { room_id } = await createRoom(this.hs, noticeUser, {
       preset: "private_chat",
       name: this.hs.config.serverNotices.roomName,
       power_level_content_override: { users: { [noticeUser]: 100 }, events_default: 100 },

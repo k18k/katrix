@@ -1,6 +1,6 @@
-import { isObject, isValidUserId, M, stringOrUndefined } from "@katrix/shared";
+import { isObject, M, stringOrUndefined } from "@katrix/shared";
 import { CLUSTER_RESYNC } from "#core/cluster.ts";
-import { errors, MatrixError } from "#core/errors.ts";
+import { errors } from "#core/errors.ts";
 import { eventIdOf, finalisePdu, redactPdu, roomVersionFeatures, splitStateKey, stateKey, toClientEvent, type PDU } from "#core/events.ts";
 import {
   authEventKeys,
@@ -13,11 +13,9 @@ import {
   type StateMap,
 } from "#core/authrules.ts";
 import { resolveState, type StateIds } from "#core/stateres.ts";
-import { generateRoomId } from "#core/ids.ts";
 import type { Homeserver } from "#homeserver.ts";
 import type { NewRow, RowOf } from "#storage/database.ts";
-import { copyRoomPushRules } from "#core/pushrules.ts";
-import { initialPowerLevels, parseCreateRoom } from "#core/createroom.ts";
+import { LruCache } from "#core/lru.ts";
 
 const PARTIAL_REJECTION = "Partial state: ";
 
@@ -86,33 +84,6 @@ export class MissingStateError extends Error {
   constructor(eventIds: string[]) {
     super(`Missing state for ${eventIds.join(", ")}`);
     this.eventIds = eventIds;
-  }
-}
-
-class LruCache<K, V> {
-  private map = new Map<K, V>();
-  private max: number;
-  constructor(max: number) {
-    this.max = max;
-  }
-  get(k: K) {
-    const v = this.map.get(k);
-    if (v !== undefined) {
-      this.map.delete(k);
-      this.map.set(k, v);
-    }
-    return v;
-  }
-  set(k: K, v: V) {
-    this.map.delete(k);
-    this.map.set(k, v);
-    if (this.map.size > this.max) this.map.delete(this.map.keys().next().value as K);
-  }
-  clear() {
-    this.map.clear();
-  }
-  delete(k: K) {
-    this.map.delete(k);
   }
 }
 
@@ -1199,79 +1170,6 @@ export class RoomService {
     });
   }
 
-  // ---------------------------------------------------------------------------
-  // Visibility
-  // ---------------------------------------------------------------------------
-
-  /** Filter events down to those `userId` may see according to history visibility. */
-  async filterVisible(userId: string | null, roomId: string, events: StoredEvent[]) {
-    if (events.length === 0) return events;
-    let memberHistory: { stream: number; membership: string }[] | null = null;
-    const loadHistory = async () => {
-      if (memberHistory) return memberHistory;
-      if (!userId) return (memberHistory = []);
-      const rows = await this.hs.db.findMany("events", {
-        where: [
-          { field: "room_id", value: roomId },
-          { field: "type", value: M.ROOM.MEMBER },
-          { field: "state_key", value: userId },
-        ],
-      });
-      return (memberHistory = rows.map((r) => ({
-        stream: r.stream,
-        membership: stringOrUndefined(r.json.content?.membership) ?? "leave",
-      })));
-    };
-    const out: StoredEvent[] = [];
-    for (const raw of events) {
-      const ids = await this.snapshotIds(raw.snapshot);
-      let membership = "leave";
-      if (userId) {
-        const memId = ids[stateKey(M.ROOM.MEMBER, userId)];
-        membership = memId ? (stringOrUndefined((await this.getEvent(memId))?.pdu.content?.membership) ?? "leave") : "leave";
-      }
-      const ev: StoredEvent = userId ? { ...raw, viewerMembership: membership } : raw;
-      if (userId && ev.pdu.type === M.ROOM.MEMBER && ev.pdu.state_key === userId) {
-        out.push(ev);
-        continue;
-      }
-      const hvId = ids[stateKey(M.ROOM.HISTORY_VISIBILITY, "")];
-      const hv = hvId ? ((await this.getEvent(hvId))?.pdu.content?.history_visibility ?? "shared") : "shared";
-      if (hv === "world_readable") {
-        out.push(ev);
-        continue;
-      }
-      if (!userId) continue;
-      if (membership === "join") {
-        out.push(ev);
-        continue;
-      }
-      if (hv === "invited" && membership === "invite") {
-        out.push(ev);
-        continue;
-      }
-      if (hv === "shared") {
-        const history = await loadHistory();
-        // Joined after the event, or joined now: the latter also covers events that arrive late from
-        // a fork predating our join (their stream position is newer than the join).
-        const latest = history.reduce<{ stream: number; membership: string } | null>((a, h) => (!a || h.stream > a.stream ? h : a), null);
-        if (latest?.membership === "join" || history.some((h) => h.stream >= ev.stream && h.membership === "join")) {
-          out.push(ev);
-          continue;
-        }
-      }
-    }
-    return out;
-  }
-
-  /** Whether the user may view the room's current state / history at all (`world_readable` or member). */
-  async canPeek(roomId: string, userId: string) {
-    const state = await this.currentState(roomId);
-    const membership = membershipOf(state, userId);
-    const hv = getState(state, M.ROOM.HISTORY_VISIBILITY)?.content?.history_visibility ?? "shared";
-    return { joined: membership === "join", worldReadable: hv === "world_readable", membership };
-  }
-
   /** The state snapshot visible to a user who is no longer joined (state at their leave). */
   async membershipEvent(roomId: string, userId: string) {
     const state = await this.currentState(roomId);
@@ -1296,140 +1194,16 @@ export class RoomService {
   // Room lifecycle
   // ---------------------------------------------------------------------------
 
-  async createRoom(sender: string, body: Record<string, unknown>) {
-    const req = parseCreateRoom(body, this.hs.config.defaultRoomVersion);
-    const { version, visibility, preset } = req;
-    const features = roomVersionFeatures(version);
-
-    const alias = req.aliasName === undefined ? undefined : `#${req.aliasName}:${this.hs.serverName}`;
-    if (alias && (await this.hs.db.findOne("room_aliases", [{ field: "alias", value: alias }]))) throw errors.roomInUse();
-
-    // The creator and additional creators are the server's to set: v11 drops `creator`, v12 derives the creators.
-    const { creator: _creator, additional_creators: extra, ...requested } = req.creationContent;
-    const createContent: Record<string, unknown> = { ...requested, room_version: version, ...(features.v11 ? {} : { creator: sender }) };
-    const creators = new Set<string>();
-    if (features.v12) {
-      if (extra !== undefined && (!Array.isArray(extra) || !extra.every(isValidUserId))) {
-        throw errors.badJson("additional_creators must be a list of user IDs");
-      }
-      const additional = new Set<string>(extra ?? []);
-      // trusted_private_chat makes invitees creators instead of giving them PL 100.
-      if (preset === "trusted_private_chat") for (const u of req.invite) additional.add(u);
-      additional.delete(sender);
-      if (additional.size) createContent.additional_creators = [...additional];
-      creators.add(sender);
-      for (const u of additional) creators.add(u);
-    }
-
-    let roomId: string;
-    let prebuiltCreate: PDU | undefined;
-    if (features.v12) {
-      // The room ID is derived from the create event, which therefore has no room_id.
-      const create: Omit<PDU, "room_id"> = {
-        sender,
-        type: M.ROOM.CREATE,
-        state_key: "",
-        content: createContent,
-        origin_server_ts: Date.now(),
-        depth: 1,
-        prev_events: [],
-        auth_events: [],
-      };
-      prebuiltCreate = finalisePdu(
-        create as PDU, // ts-pro-exception: a v12 create event has no room_id; PDU requires it
-        version,
-        this.hs.serverName,
-        this.hs.signingKey,
-      );
-      roomId = `!${prebuiltCreate.event_id!.slice(1)}`;
-    } else {
-      roomId = generateRoomId(this.hs.serverName);
-    }
+  /** Record a room created on this server. */
+  async register(room: { roomId: string; version: string; creator: string; isPublic: boolean }) {
     await this.hs.db.create("rooms", {
-      room_id: roomId,
-      room_version: version,
-      creator: sender,
-      is_public: visibility === "public",
+      room_id: room.roomId,
+      room_version: room.version,
+      creator: room.creator,
+      is_public: room.isPublic,
       created_ts: Date.now(),
     });
-    this.versions.set(roomId, version);
-
-    const send = (draft: EventDraft) => this.sendEvent(roomId, sender, draft);
-    if (prebuiltCreate) {
-      const pdu = prebuiltCreate;
-      await this.withLock(roomId, () => this.persistEvent(roomId, version, pdu, { local: true }));
-    } else {
-      await send({ type: M.ROOM.CREATE, state_key: "", content: createContent });
-    }
-    const profile = await this.hs.profile(sender);
-    await send({ type: M.ROOM.MEMBER, state_key: sender, content: { membership: "join", ...profile } });
-
-    const users: Record<string, number> = features.v12 ? {} : { [sender]: 100 };
-    if (preset === "trusted_private_chat" && !features.v12) for (const u of req.invite) users[u] = 100;
-    const pl = {
-      users,
-      users_default: 0,
-      events: {
-        [M.ROOM.NAME]: 50,
-        [M.ROOM.POWER_LEVELS]: 100,
-        [M.ROOM.HISTORY_VISIBILITY]: 100,
-        [M.ROOM.CANONICAL_ALIAS]: 50,
-        [M.ROOM.AVATAR]: 50,
-        [M.ROOM.TOMBSTONE]: features.v12 ? 150 : 100,
-        [M.ROOM.SERVER_ACL]: 100,
-        [M.ROOM.ENCRYPTION]: 100,
-      },
-      // Like Synapse: in public rooms only moderators invite; private presets let everyone invite.
-      events_default: 0,
-      state_default: 50,
-      ban: 50,
-      kick: 50,
-      redact: 50,
-      invite: preset === "public_chat" ? 50 : 0,
-      notifications: { room: 50 },
-    };
-    const initialState = req.initialState;
-    const initialPl = initialPowerLevels(initialState);
-    const predecessor = isObject(createContent.predecessor) ? createContent.predecessor.room_id : undefined;
-    if (typeof predecessor === "string") await copyRoomPushRules(this.hs, sender, predecessor, roomId);
-    const plContent = { ...pl, ...req.override, ...initialPl?.content };
-    validatePowerLevelContent(plContent, creators);
-    await send({ type: M.ROOM.POWER_LEVELS, state_key: "", content: plContent });
-
-    if (alias) {
-      await this.hs.db.create("room_aliases", { alias, room_id: roomId, creator: sender });
-      await send({ type: M.ROOM.CANONICAL_ALIAS, state_key: "", content: { alias } });
-    }
-
-    const presetState: [string, Record<string, unknown>][] = [
-      [M.ROOM.JOIN_RULES, { join_rule: preset === "public_chat" ? "public" : "invite" }],
-      [M.ROOM.HISTORY_VISIBILITY, { history_visibility: "shared" }],
-    ];
-    if (preset !== "public_chat") presetState.push([M.ROOM.GUEST_ACCESS, { guest_access: "can_join" }]);
-    const initialKeys = new Set(initialState.map((e) => stateKey(e.type, e.state_key)));
-    for (const [type, content] of presetState) {
-      if (!initialKeys.has(stateKey(type, ""))) await send({ type, state_key: "", content });
-    }
-    for (const ev of initialState) {
-      if (ev.type === M.ROOM.POWER_LEVELS || ev.type === M.ROOM.CREATE || ev.type === M.ROOM.MEMBER) continue;
-      await send(ev);
-    }
-    const { name, topic } = req;
-    if (name !== undefined) await send({ type: M.ROOM.NAME, state_key: "", content: { name } });
-    if (topic !== undefined) {
-      await send({
-        type: M.ROOM.TOPIC,
-        state_key: "",
-        content: { topic, [M.TOPIC]: { [M.TEXT]: [{ mimetype: "text/plain", body: topic }] } },
-      });
-    }
-    for (const invitee of req.invite) {
-      // A user who blocks invites is left out; the room is still created (spec, invite blocking; #88).
-      await this.hs.membership.invite(roomId, sender, invitee, { isDirect: req.isDirect }).catch((err) => {
-        if (!(err instanceof MatrixError && err.errcode === "M_INVITE_BLOCKED")) throw err;
-      });
-    }
-    return alias ? { room_id: roomId, room_alias: alias } : { room_id: roomId };
+    this.versions.set(room.roomId, room.version);
   }
 
   /** Whether the room was created on this server and we still have its state. */
