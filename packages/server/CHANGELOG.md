@@ -1,5 +1,16 @@
 # matrix-nodejs-homeserver
 
+## 0.4.4
+
+### Patch Changes
+
+- 590a79c: New on `homeserver.admin`, for applications that embed the homeserver and did these by hand: `setAccountData` and `getAccountData` (instead of writing `account_data` rows with a stream position), `linkSsoIdentity` (instead of writing `sso_identities` rows) and `removePassword` (instead of SQL on the users table; of concurrent calls exactly one reports the removal and signs the devices out).
+- fbf0de4: Device keys, one-time keys, fallback keys and cross-signing keys are checked against the spec's shapes when they are uploaded: a malformed one is refused with 400 (`M_BAD_JSON`, `M_INVALID_PARAM`) instead of stored and handed to other clients. A malformed cross-signing key from another server is ignored, and a to-device message whose content is not an object is dropped. https://github.com/k18k/katrix/issues/145
+- 026eb3c: `memoryAdapter`: `lt`, `lte`, `gt` and `gte` no longer match a field that is not set, as in the SQL adapters; before, `null` compared as 0. `adapterConformance` checks this for every adapter, and `CONFORMANCE_SCHEMA` gained a nullable number field (`rank`) for it. https://github.com/k18k/katrix/issues/144
+- 11a4d49: `homeserver.rooms` has its membership methods again: `join`, `invite`, `setMembership`, `resolveRoom`, `resolveRoomIdOrAlias`, `removeGuests` and `propagateProfile`. 0.4.1 moved them to `homeserver.membership`, which broke applications written for 0.4.0; both work now. `createRoom`, `filterVisible` and `canPeek` stay on `homeserver.rooms` as well. https://github.com/k18k/katrix/issues/146
+- 2e4ce0d: The homeserver's internal services (`homeserver.notifier`, `.keys`, `.push`, `.federation` and the others besides `auth`, `rooms` and `admin`), the `schema` export and `parseAppServiceRegistration` are marked `@internal` in the types: they may change in any release. Nothing is removed, and `homeserver.db` and `homeserver.streams` stay. The README says what applications may rely on. https://github.com/k18k/katrix/issues/147
+- 60d410a: Types only, and it can break code that compiles against them: `Row` is `Record<string, unknown>` instead of `Record<string, any>`, `homeserver.db` returns rows typed from the schema (and takes only the schema's model names), `ClusterAdapter.subscribe` takes the message type as a type parameter instead of `any`, and `SqliteDatabaseLike` and `PgClusterPoolLike` no longer use `any`. https://github.com/k18k/katrix/issues/128
+
 ## 0.4.3
 
 ### Patch Changes

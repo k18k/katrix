@@ -1,5 +1,14 @@
 # @katrix/client
 
+## 0.4.4
+
+### Patch Changes
+
+- d066e3e: Security: the slashes at the end of the base URL are removed in linear time; a prepared URL (from a discovery document, or pasted by a user) could block the client before. https://github.com/k18k/katrix/issues/150
+- 3bfa853: Security: the padding of a key backup's public key is removed in linear time. The regex used before took quadratic time on a prepared key, so a homeserver could block the client. https://github.com/k18k/katrix/issues/149
+- 4416c12: Security: user and device IDs from the server no longer reach `Object.prototype` when the client claims one-time keys or sends to-device messages (prototype pollution through an ID of `__proto__`). https://github.com/k18k/katrix/issues/148
+- 5c6be56: A thread's latest reply (`threadSummary().latestEvent`, and the fallback reply of `sendThreadMessage`) follows the order of the room's timeline. Of two replies with the same timestamp, the older one could be taken for the latest. https://github.com/k18k/katrix/issues/154
+
 ## 0.4.3
 
 ### Patch Changes
