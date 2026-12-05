@@ -3,7 +3,7 @@ import { MatrixError, errors } from "#core/errors.ts";
 import { randomString } from "#core/crypto.ts";
 import { toMsisdn } from "#core/phone.ts";
 import type { Homeserver } from "#homeserver.ts";
-import type { Row } from "#storage/types.ts";
+import type { RowOf } from "#storage/database.ts";
 import { escapeHtml } from "#core/html.ts";
 
 // Third-party identifiers (email addresses and phone numbers) validated by this homeserver: it
@@ -227,14 +227,14 @@ export class ThreepidService {
     return this.tokenResponse(session!);
   }
 
-  private tokenResponse(session: Row) {
+  private tokenResponse(session: RowOf<"threepid_sessions">) {
     const out: Record<string, unknown> = { sid: session.sid };
     if (this.hs.config.publicBaseUrl) out.submit_url = `${this.hs.config.publicBaseUrl.replace(/\/$/, "")}${SUBMIT_PATH}`;
     if (session.medium === "msisdn") Object.assign(out, { msisdn: session.address, intl_fmt: `+${session.address}` });
     return out;
   }
 
-  private async send(purpose: ThreepidPurpose, session: Row) {
+  private async send(purpose: ThreepidPurpose, session: RowOf<"threepid_sessions">) {
     const what = PURPOSE_TEXT[purpose];
     try {
       if (session.medium === "email") {
@@ -263,7 +263,7 @@ export class ThreepidService {
     }
   }
 
-  private expired(session: Row) {
+  private expired(session: RowOf<"threepid_sessions">) {
     return session.created_ts + (this.options.sessionLifetimeMs ?? 24 * 60 * 60_000) < Date.now();
   }
 
@@ -284,6 +284,7 @@ export class ThreepidService {
     if (!c || typeof c.sid !== "string" || typeof c.client_secret !== "string") return null;
     const session = await this.hs.db.findOne("threepid_sessions", [{ field: "sid", value: c.sid }]);
     if (!session || session.client_secret !== c.client_secret || session.validated_ts === null || this.expired(session)) return null;
+    if (!isMedium(session.medium)) return null;
     return { medium: session.medium, address: session.address, validatedTs: session.validated_ts };
   }
 }

@@ -2,7 +2,7 @@ import { UNSTABLE } from "@katrix/shared";
 import { errors, MatrixError } from "#core/errors.ts";
 import { randomString } from "#core/crypto.ts";
 import type { Homeserver } from "#homeserver.ts";
-import type { Row } from "#storage/types.ts";
+import type { RowOf } from "#storage/database.ts";
 
 /** When a delayed event whose send failed is tried again. */
 const RETRY_MS = 10_000;
@@ -163,7 +163,7 @@ export class DelayedEventService {
     }
   }
 
-  private async send(row: Row) {
+  private async send(row: RowOf<"delayed_events">) {
     await this.hs.rooms.sendEvent(
       row.room_id,
       row.user_id,

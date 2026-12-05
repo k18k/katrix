@@ -442,7 +442,7 @@ export class FederationService {
       const outlier = await this.hs.rooms.getOutlier(id);
       if (outlier?.rejected) {
         await this.hs.db.upsert("outliers", {
-          event_id: pdu.event_id,
+          event_id: pdu.event_id!,
           room_id: roomId,
           json: pdu,
           state_snapshot: null,
@@ -486,7 +486,7 @@ export class FederationService {
       const outlier = await this.hs.rooms.getOutlier(id);
       if (outlier?.rejected || !(await this.hs.rooms.knowsEvent(id))) {
         await this.hs.db.upsert("outliers", {
-          event_id: pdu.event_id,
+          event_id: pdu.event_id!,
           room_id: roomId,
           json: pdu,
           state_snapshot: null,
@@ -695,7 +695,7 @@ export class FederationService {
       seen.add(pdu.event_id!);
       const rejected = await this.checkOutlierAuth(roomId, version, pdu);
       await this.hs.db.upsert("outliers", {
-        event_id: pdu.event_id,
+        event_id: pdu.event_id!,
         room_id: roomId,
         json: pdu,
         state_snapshot: null,
@@ -785,18 +785,20 @@ export class FederationService {
       }
       case M.PRESENCE: {
         for (const p of Array.isArray(content.push) ? content.push : []) {
-          if (!isObject(p) || typeof p.user_id !== "string" || domainOf(p.user_id) !== origin) continue;
-          if (p.presence !== "online" && p.presence !== "offline" && p.presence !== "unavailable") continue;
+          if (!isObject(p)) continue;
+          const { user_id: userId, presence } = p;
+          if (typeof userId !== "string" || domainOf(userId) !== origin) continue;
+          if (presence !== "online" && presence !== "offline" && presence !== "unavailable") continue;
           await this.hs.streams.write((stream) =>
             this.hs.db.upsert("presence", {
-              user_id: p.user_id,
-              presence: p.presence,
+              user_id: userId,
+              presence,
               status_msg: typeof p.status_msg === "string" ? p.status_msg : null,
               last_active_ts: Date.now() - (Number(p.last_active_ago) || 0),
               stream,
             }),
           );
-          this.hs.notifier.notify(await this.hs.rooms.usersSharingRooms(p.user_id));
+          this.hs.notifier.notify(await this.hs.rooms.usersSharingRooms(userId));
         }
         return;
       }

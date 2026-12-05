@@ -161,10 +161,16 @@ export function memoryAdapter() {
           if (current === gate) return op(...args);
         }
       };
-    const outer = { ...adapter };
-    for (const k of Object.keys(outer) as (keyof DatabaseAdapter)[])
-      if (k !== "transaction" && k !== "migrate") (outer as any)[k] = run((adapter as any)[k]);
-    return outer;
+    return {
+      ...adapter,
+      create: run(adapter.create),
+      upsert: run(adapter.upsert),
+      findOne: run(adapter.findOne),
+      findMany: run(adapter.findMany),
+      update: run(adapter.update),
+      delete: run(adapter.delete),
+      max: run(adapter.max),
+    } satisfies DatabaseAdapter;
   };
   return build(null);
 }

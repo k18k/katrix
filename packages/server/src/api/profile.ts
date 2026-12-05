@@ -229,12 +229,12 @@ export function registerProfileRoutes(r: Router) {
         const s = ctx.session;
         if (ctx.params.userId !== s.userId) throw errors.forbidden("Cannot set another user's presence");
         const body = await ctx.json();
-        if (body.presence !== "online" && body.presence !== "offline" && body.presence !== "unavailable")
-          throw errors.invalidParam("Invalid presence");
+        const presence = body.presence;
+        if (presence !== "online" && presence !== "offline" && presence !== "unavailable") throw errors.invalidParam("Invalid presence");
         await ctx.hs.streams.write((stream) =>
           ctx.hs.db.upsert("presence", {
             user_id: s.userId,
-            presence: body.presence,
+            presence,
             status_msg: typeof body.status_msg === "string" ? body.status_msg : null,
             last_active_ts: Date.now(),
             stream,
@@ -243,7 +243,7 @@ export function registerProfileRoutes(r: Router) {
         // https://github.com/k18k/katrix/issues/125: background failures here were discarded with .catch(() => {}), so a lost publish or
         // federation update left no trace; they are logged now, and deliberate ones carry a ts-pro-exception.
         await ctx.hs.federation
-          .onPresence(s.userId, body.presence, typeof body.status_msg === "string" ? body.status_msg : null)
+          .onPresence(s.userId, presence, typeof body.status_msg === "string" ? body.status_msg : null)
           .catch((err) => ctx.hs.logger.warn("Presence update to federation failed", err));
         ctx.hs.notifier.notify(await ctx.hs.rooms.usersSharingRooms(s.userId));
         return {};

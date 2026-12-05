@@ -5,7 +5,8 @@ import { readOnlyRules } from "#core/pushrules.ts";
 import { isSubscribed } from "#api/threadsubs.ts";
 import type { StoredEvent } from "#core/rooms.ts";
 import type { Homeserver } from "#homeserver.ts";
-import type { Row, WhereClause } from "#storage/types.ts";
+import type { WhereClause } from "#storage/types.ts";
+import type { NewRow, RowOf } from "#storage/database.ts";
 import { upsertMany } from "#storage/batch.ts";
 import { freeze } from "#core/changes.ts";
 
@@ -46,7 +47,7 @@ export class PushService {
     const pl = powerLevels(state, version);
     const senderLevel = userLevel(pl, event.sender);
     const thread = threadIdOf(event);
-    const notified: { userId: string; row: Row; tweaks: ReturnType<typeof tweaksOf> }[] = [];
+    const notified: { userId: string; row: NewRow<"notifications">; tweaks: ReturnType<typeof tweaksOf> }[] = [];
     for (const userId of members) {
       if (userId === event.sender || !this.hs.isLocalUser(userId)) continue;
       const rules = await readOnlyRules(this.hs, userId);
@@ -67,7 +68,7 @@ export class PushService {
         row: {
           user_id: userId,
           room_id: event.room_id,
-          event_id: event.event_id,
+          event_id: event.event_id!,
           stream: ev.stream,
           highlight: tweaks.highlight === true,
           thread_id: thread,
@@ -127,7 +128,7 @@ export class PushService {
     return { unthreaded, threads: threadRead };
   }
 
-  isRead(row: Row, read: { unthreaded: number; threads: Map<string, number> }) {
+  isRead(row: Pick<RowOf<"notifications">, "stream" | "thread_id">, read: { unthreaded: number; threads: Map<string, number> }) {
     return row.stream <= read.unthreaded || row.stream <= (read.threads.get(row.thread_id) ?? 0);
   }
 
@@ -163,13 +164,13 @@ export class PushService {
     return { room, threads };
   }
 
-  private async deliver(userId: string, ev: StoredEvent, state: StateMap, tweaks: Record<string, unknown>, pushers: Row[]) {
+  private async deliver(userId: string, ev: StoredEvent, state: StateMap, tweaks: Record<string, unknown>, pushers: RowOf<"pushers">[]) {
     const event = ev.pdu;
     const unread = (await this.unreadCounts(userId, event.room_id)).room.notification_count;
-    for (const row of pushers) {
-      const pusher = row.pusher;
-      if (pusher.kind !== "http" || typeof pusher.data?.url !== "string") continue;
-      const { url, format, ...data } = pusher.data;
+    for (const pusher of pushers) {
+      const settings = pusher.pusher.data;
+      if (pusher.pusher.kind !== "http" || !isObject(settings) || typeof settings.url !== "string") continue;
+      const { url, format, ...data } = settings;
       const notification: Record<string, unknown> = {
         event_id: event.event_id,
         room_id: event.room_id,

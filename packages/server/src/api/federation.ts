@@ -493,7 +493,8 @@ export function registerFederationRoutes(r: Router) {
       }
     }
     const stored: PDU = { ...pdu, signatures, unsigned: { ...pdu.unsigned, invite_room_state: inviteState } };
-    if (!ignored?.content?.ignored_users?.[raw.sender]) {
+    const ignoredUsers = ignored?.content.ignored_users;
+    if (!isObject(ignoredUsers) || !ignoredUsers[raw.sender]) {
       await hs.rooms.recordRemoteMembership(stored, version);
     }
     const wire = hs.federation.toFederationPdu({ ...pdu, signatures }, version);

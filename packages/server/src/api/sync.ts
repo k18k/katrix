@@ -1,13 +1,23 @@
-import { M, UNSTABLE, type InvitedRoom, type JoinedRoom, type KnockedRoom, type LeftRoom, type SyncResponse } from "@katrix/shared";
+import {
+  isObject,
+  M,
+  UNSTABLE,
+  type InvitedRoom,
+  type JoinedRoom,
+  type KnockedRoom,
+  type LeftRoom,
+  type SyncResponse,
+} from "@katrix/shared";
 import { errors } from "#core/errors.ts";
 import { getState, type StateMap } from "#core/authrules.ts";
 import { eventIdOf, previousMembership, splitStateKey, stateKey, strippedState, toClientEvent, type PDU } from "#core/events.ts";
 import type { StoredEvent } from "#core/rooms.ts";
 import type { Session } from "#core/auth.ts";
 import type { Homeserver } from "#homeserver.ts";
-import type { BatchQuery, Row, WhereClause } from "#storage/types.ts";
-import { readBatch } from "#storage/batch.ts";
-import { trackedReads } from "#core/changes.ts";
+import type { WhereClause } from "#storage/types.ts";
+import type { ModelQuery, RowOf } from "#storage/database.ts";
+import { readGroups } from "#storage/batch.ts";
+import { trackedReads, type TrackedRead } from "#core/changes.ts";
 import { Semaphore } from "#core/semaphore.ts";
 import { longPoll } from "#api/longpoll.ts";
 import { deviceListChangesQuery } from "#core/keys.ts";
@@ -56,7 +66,7 @@ async function loadFilter(hs: Homeserver, userId: string, raw: string | null) {
     { field: "filter_id", value: raw },
   ]);
   if (!row) throw errors.notFound("Unknown filter");
-  return row.filter as SyncFilter;
+  return row.filter;
 }
 
 /** A stripped state event as clients expect it. */
@@ -112,7 +122,7 @@ export async function roomTimeline(hs: Homeserver, p: SyncParams, roomId: string
   const sinceIdsRead = since !== null ? snapshotAt(hs, roomId, since).then((id) => hs.rooms.snapshotIds(id)) : Promise.resolve({});
   // Every row read while walking the timeline, newest first and without gaps in (since, upTo]:
   // the state snapshots at the timeline's end and start come from these when they can.
-  const scanned: Row[] = [];
+  const scanned: RowOf<"events">[] = [];
   const events: StoredEvent[] = [];
   let limited = false;
   let cursor = upTo;
@@ -169,7 +179,7 @@ export async function roomTimeline(hs: Homeserver, p: SyncParams, roomId: string
   // enough; only otherwise is it a query.
   const newestAtOrBefore = async (pos: number) => {
     const row = scanned.find((r) => r.stream <= pos);
-    if (row) return row as { stream: number; state_snapshot: number };
+    if (row) return row;
     const rows = await hs.db.findMany("events", {
       where: [
         { field: "room_id", value: roomId },
@@ -180,7 +190,7 @@ export async function roomTimeline(hs: Homeserver, p: SyncParams, roomId: string
       // Only the snapshot ID: the event's JSON is not needed here (https://github.com/k18k/katrix/issues/33).
       fields: ["stream", "state_snapshot"],
     });
-    return (rows[0] as { stream: number; state_snapshot: number } | undefined) ?? null;
+    return rows[0] ?? null;
   };
   const [atStart, atEnd] = await Promise.all([newestAtOrBefore(startPos), startPos === upTo ? null : newestAtOrBefore(upTo)]);
   const startSnapshot = atStart?.state_snapshot ?? 0;
@@ -257,7 +267,7 @@ export async function roomTimeline(hs: Homeserver, p: SyncParams, roomId: string
   };
 }
 
-export async function roomEphemeral(hs: Homeserver, p: SyncParams, roomId: string, prefetched?: Row[]) {
+export async function roomEphemeral(hs: Homeserver, p: SyncParams, roomId: string, prefetched?: RowOf<"receipts">[]) {
   const since = p.since?.pos ?? null;
   const typing = hs.typing.typingSince(roomId, since);
   const where: WhereClause[] = [{ field: "room_id", value: roomId }];
@@ -278,7 +288,7 @@ export async function roomEphemeral(hs: Homeserver, p: SyncParams, roomId: strin
   ].filter((e) => matchesFilter(p.filter.room?.ephemeral, e));
 }
 
-async function accountData(hs: Homeserver, p: SyncParams, roomId: string, prefetched?: Row[]) {
+async function accountData(hs: Homeserver, p: SyncParams, roomId: string, prefetched?: RowOf<"account_data">[]) {
   const where: WhereClause[] = [
     { field: "user_id", value: p.session.userId },
     { field: "room_id", value: roomId },
@@ -288,8 +298,8 @@ async function accountData(hs: Homeserver, p: SyncParams, roomId: string, prefet
   const filter = roomId ? p.filter.room?.account_data : p.filter.account_data;
   // Account data "deleted" by setting empty content is omitted from initial syncs.
   return rows
-    .filter((r) => r.stream <= p.to && (p.since || Object.keys(r.content ?? {}).length > 0))
-    .map((r) => ({ type: r.type as string, content: r.content }))
+    .filter((r) => r.stream <= p.to && (p.since || Object.keys(r.content).length > 0))
+    .map((r) => ({ type: r.type, content: r.content }))
     .filter((e) => matchesFilter(filter, e));
 }
 
@@ -345,15 +355,21 @@ export async function roomSummary(hs: Homeserver, roomId: string, userId: string
  * queries find the rooms that changed, and only those are built.
  */
 /** One-time key counts by algorithm, as /sync reports them (signed_curve25519 always present). */
-function countAlgorithms(rows: Row[]) {
+function countAlgorithms(rows: { algorithm: string }[]) {
   const counts: Record<string, number> = { signed_curve25519: 0 };
   for (const r of rows) counts[r.algorithm] = (counts[r.algorithm] ?? 0) + 1;
   return counts;
 }
 
-async function changesSince(hs: Homeserver, p: SyncParams, memberships: Row[], since: number, accountRows: Row[]) {
-  const joined = memberships.filter((m) => m.membership === "join").map((m) => m.room_id as string);
-  const anyMembership = [...new Set(memberships.map((m) => m.room_id as string))];
+async function changesSince(
+  hs: Homeserver,
+  p: SyncParams,
+  memberships: RowOf<"memberships">[],
+  since: number,
+  accountRows: RowOf<"account_data">[],
+) {
+  const joined = memberships.filter((m) => m.membership === "join").map((m) => m.room_id);
+  const anyMembership = [...new Set(memberships.map((m) => m.room_id))];
   const range = [
     { field: "stream", operator: "gt" as const, value: since },
     { field: "stream", operator: "lte" as const, value: p.to },
@@ -367,48 +383,40 @@ async function changesSince(hs: Homeserver, p: SyncParams, memberships: Row[], s
   // together. IN lists are chunked, so a user in thousands of rooms stays within parameter limits.
   const chunks = <T>(list: T[]) => Array.from({ length: Math.ceil(list.length / 500) }, (_, i) => list.slice(i * 500, i * 500 + 500));
   const inRooms = (chunk: string[]) => ({ field: "room_id", operator: "in" as const, value: chunk });
-  const queries: BatchQuery[] = [];
-  const kinds: ("events" | "receipts" | "completed" | "members")[] = [];
-  const add = (kind: (typeof kinds)[number], query: BatchQuery) => {
-    kinds.push(kind);
-    queries.push(query);
-  };
   // When the log knows every change after the token, a room it names had a new event: asking the database only confirmed
   // it, once per sync. A room whose event came after `p.to` is built for nothing and sends nothing.
   const eventRooms = mayHaveChanged("roomEvents", joined);
   const knownEventRooms = logs?.roomEvents.knowsAfter(since) ? eventRooms : [];
-  if (!knownEventRooms.length)
-    for (const chunk of chunks(eventRooms))
-      add("events", { model: "events", opts: { where: [inRooms(chunk), ...range], fields: ["room_id"] } });
-  for (const chunk of chunks(mayHaveChanged("roomReceipts", joined)))
-    add("receipts", { model: "receipts", opts: { where: [inRooms(chunk), ...range] } });
-  // Rooms whose state became complete are sent again as if newly joined (MSC3902).
-  for (const chunk of chunks(mayHaveChanged("roomPartialState", joined)))
-    add("completed", {
-      model: "partial_state_rooms",
-      opts: { where: [inRooms(chunk), { field: "completed_stream", operator: "gt", value: since }], fields: ["room_id"] },
-    });
-  // Membership changes in the user's rooms (presence, profiles and device lists use them).
-  for (const chunk of chunks(mayHaveChanged("roomMembers", anyMembership)))
-    add("members", { model: "memberships", opts: { where: [inRooms(chunk), { field: "stream", operator: "gt", value: since }] } });
-  const results = queries.length ? await readBatch(hs.db, queries) : [];
-  const touched = new Set<string>(knownEventRooms);
-  const receipts = new Map<string, Row[]>();
-  const memberChanges: Row[] = [];
-  results.forEach((rows, i) => {
-    const kind = kinds[i];
-    for (const r of rows) {
-      if (kind === "members") memberChanges.push(r);
-      else touched.add(r.room_id);
-      if (kind === "receipts") receipts.set(r.room_id, [...(receipts.get(r.room_id) ?? []), r]);
-    }
+  const rows = await readGroups(hs.db, {
+    events: (knownEventRooms.length ? [] : chunks(eventRooms)).map(
+      (chunk) => ({ model: "events", opts: { where: [inRooms(chunk), ...range], fields: ["room_id"] } }) satisfies ModelQuery<"events">,
+    ),
+    receipts: chunks(mayHaveChanged("roomReceipts", joined)).map(
+      (chunk) => ({ model: "receipts", opts: { where: [inRooms(chunk), ...range] } }) satisfies ModelQuery<"receipts">,
+    ),
+    // Rooms whose state became complete are sent again as if newly joined (MSC3902).
+    completed: chunks(mayHaveChanged("roomPartialState", joined)).map(
+      (chunk) =>
+        ({
+          model: "partial_state_rooms",
+          opts: { where: [inRooms(chunk), { field: "completed_stream", operator: "gt", value: since }], fields: ["room_id"] },
+        }) satisfies ModelQuery<"partial_state_rooms">,
+    ),
+    // Membership changes in the user's rooms (presence, profiles and device lists use them).
+    members: chunks(mayHaveChanged("roomMembers", anyMembership)).map(
+      (chunk) =>
+        ({
+          model: "memberships",
+          opts: { where: [inRooms(chunk), { field: "stream", operator: "gt", value: since }] },
+        }) satisfies ModelQuery<"memberships">,
+    ),
   });
-  const accountData = new Map<string, Row[]>();
-  for (const r of accountRows) {
-    if (r.room_id) touched.add(r.room_id);
-    accountData.set(r.room_id, [...(accountData.get(r.room_id) ?? []), r]);
-  }
-  return { touched, receipts, accountData, memberChanges };
+  const touched = new Set<string>(knownEventRooms);
+  for (const r of [...rows.events, ...rows.receipts, ...rows.completed]) touched.add(r.room_id);
+  const receipts = Map.groupBy(rows.receipts, (r) => r.room_id);
+  for (const r of accountRows) if (r.room_id) touched.add(r.room_id);
+  const accountData = Map.groupBy(accountRows, (r) => r.room_id);
+  return { touched, receipts, accountData, memberChanges: rows.members };
 }
 
 /** Presence or device-list changes after a token read without a user filter, at most (#44). */
@@ -450,6 +458,19 @@ async function buildSync(hs: Homeserver, p: SyncParams) {
   // user's rooms, ignored users, key counts), and nothing new where nothing was written after the
   // token (to-device messages, account data).
   const device = `${userId}|${p.session.deviceId}`;
+  const accountDataAfter = (after: number) =>
+    ({
+      query: {
+        model: "account_data",
+        opts: {
+          where: [
+            { field: "user_id", value: userId },
+            { field: "stream", operator: "gt", value: after },
+          ],
+        },
+      },
+      unlessChanged: { log: "accountData", key: userId, after },
+    }) satisfies TrackedRead;
   const [memberships, ignoredRows, toDeviceRows, oneTimeKeyRows, fallbackRows, accountRows = []] = await trackedReads(hs.db, hs.changes, [
     {
       query: { model: "memberships", opts: { where: [{ field: "user_id", value: userId }] } },
@@ -487,35 +508,21 @@ async function buildSync(hs: Homeserver, p: SyncParams) {
       query: { model: "fallback_keys", opts: { where: [...deviceWhere, { field: "used", value: false }], fields: ["algorithm"] } },
       cached: { name: "fallbackKeys", key: device },
     },
-    ...(incremental
-      ? [
-          {
-            query: {
-              model: "account_data",
-              opts: {
-                where: [
-                  { field: "user_id", value: userId },
-                  { field: "stream", operator: "gt" as const, value: since },
-                ],
-              },
-            },
-            unlessChanged: { log: "accountData" as const, key: userId, after: since },
-          },
-        ]
-      : []),
+    ...(incremental ? [accountDataAfter(since)] : []),
   ]);
-  p = { ...p, ignored: new Set(Object.keys(ignoredRows[0]?.content?.ignored_users ?? {})) };
+  const ignoredUsers = ignoredRows[0]?.content.ignored_users;
+  p = { ...p, ignored: new Set(isObject(ignoredUsers) ? Object.keys(ignoredUsers) : []) };
   const changes = incremental ? await changesSince(hs, p, memberships, since, accountRows) : null;
   // Membership changes since the token in the user's rooms: needed for presence, profiles and
   // device lists alike, so read once for this request.
-  let memberChangesRead: Promise<Row[]> | null = changes ? Promise.resolve(changes.memberChanges) : null;
+  let memberChangesRead: Promise<RowOf<"memberships">[]> | null = changes ? Promise.resolve(changes.memberChanges) : null;
   const memberChanges = () => (memberChangesRead ??= hs.rooms.membershipChangesSince(userId, since ?? 0, memberships));
   const join: Record<string, JoinedRoom> = {};
   const invite: Record<string, InvitedRoom> = {};
   const leave: Record<string, LeftRoom> = {};
   const knock: Record<string, KnockedRoom> = {};
   let empty = true;
-  const joinedBuilds: Row[] = [];
+  const joinedBuilds: RowOf<"memberships">[] = [];
 
   for (const m of memberships) {
     if (m.stream > p.to || !roomAllowed(p.filter, m.room_id)) continue;
@@ -567,8 +574,8 @@ async function buildSync(hs: Homeserver, p: SyncParams) {
   // after another, each with its reads in sequence, so a sync took as many round trips as its
   // rooms had reads. They are built concurrently now (a few at a time, so an initial sync of many
   // rooms does not take the whole database pool), and a room's independent reads run together.
-  const joinedRoom = async (m: Row) => {
-    const roomId: string = m.room_id;
+  const joinedRoom = async (m: RowOf<"memberships">) => {
+    const roomId = m.room_id;
     // MSC3902: without lazy-loaded members the room is withheld until its full state is known,
     // and then sent as if newly joined.
     if (!p.filter.room?.state?.lazy_load_members && (await hs.partialState.isPartial(roomId))) return null;
@@ -643,7 +650,7 @@ async function buildSync(hs: Homeserver, p: SyncParams) {
   const presenceEvents = [];
   const wantPresence = !p.filter.presence?.types || p.filter.presence.types.length > 0;
   const sharing = await hs.rooms.usersSharingRooms(userId);
-  const joinedRooms = memberships.filter((m) => m.membership === "join").map((m) => m.room_id as string);
+  const joinedRooms = memberships.filter((m) => m.membership === "join").map((m) => m.room_id);
   // Users we started sharing a room with since the last sync get their presence sent regardless of age.
   const newlyShared = new Set<string>();
   if (since !== null && wantPresence) {
@@ -662,19 +669,20 @@ async function buildSync(hs: Homeserver, p: SyncParams) {
   // of its time under load. The changes after the token come through an index on `stream` instead,
   // and those of users not sharing a room are dropped here; only when there are many (a token from
   // long ago) are they asked for per user.
-  const recent = (model: string): BatchQuery => ({
-    model,
-    opts: {
-      where: [{ field: "stream", operator: "gt", value: since! }],
-      sortBy: { field: "stream", direction: "asc" },
-      limit: RECENT_CHANGES + 1,
-    },
-  });
+  const recent = <M extends "presence" | "device_list_changes">(model: M) =>
+    ({
+      model,
+      opts: {
+        where: [{ field: "stream", operator: "gt", value: since! }],
+        sortBy: { field: "stream", direction: "asc" },
+        limit: RECENT_CHANGES + 1,
+      },
+    }) satisfies ModelQuery<M>;
   // On a single instance the change log knows whose presence changed after the token (#51): only theirs is read. While
   // users come online, every sync otherwise read the whole server's recent changes to keep the few it shares a room with.
   const presenceLog = hs.changes?.logs.presence;
   const changedUsers = since !== null && presenceLog?.knowsAfter(since) ? presenceLog.filterChanged(sharingList, since) : null;
-  const presenceQuery: BatchQuery = !wantPresence
+  const presenceQuery: ModelQuery<"presence"> = !wantPresence
     ? { model: "presence", opts: { where: [{ field: "user_id", operator: "in", value: [] }] } }
     : since === null
       ? { model: "presence", opts: { where: [{ field: "user_id", operator: "in", value: sharingList }] } }
@@ -689,13 +697,13 @@ async function buildSync(hs: Homeserver, p: SyncParams) {
             },
           }
         : recent("presence");
+  const deviceListsAfter = (after: number) =>
+    ({ query: recent("device_list_changes"), unlessChanged: { log: "deviceLists", key: "*", after } }) satisfies TrackedRead;
   // #51: and not at all when the change tracker knows that none happened after the token.
-  let [presenceRows = [], newlySharedPresence = [], deviceRows] = await trackedReads(hs.db, hs.changes, [
+  let [presenceRows, newlySharedPresence, deviceRows = []] = await trackedReads(hs.db, hs.changes, [
     since === null ? { query: presenceQuery } : { query: presenceQuery, unlessChanged: { log: "presence", key: "*", after: since } },
     { query: { model: "presence", opts: { where: [{ field: "user_id", operator: "in", value: [...newlyShared] }] } } },
-    ...(since !== null
-      ? [{ query: recent("device_list_changes"), unlessChanged: { log: "deviceLists" as const, key: "*", after: since } }]
-      : []),
+    ...(since !== null ? [deviceListsAfter(since)] : []),
   ]);
   if (since !== null) {
     if (presenceRows.length > RECENT_CHANGES)
@@ -738,7 +746,7 @@ async function buildSync(hs: Homeserver, p: SyncParams) {
     account_data: { events: globalAccountData },
     to_device: { events: toDevice.map((r) => ({ sender: r.sender, type: r.type, content: r.content })) },
     device_one_time_keys_count: countAlgorithms(oneTimeKeyRows),
-    device_unused_fallback_key_types: [...new Set(fallbackRows.map((r) => r.algorithm as string))],
+    device_unused_fallback_key_types: [...new Set(fallbackRows.map((r) => r.algorithm))],
     ...(profileUpdates ? { [UNSTABLE.ORG.MATRIX.MSC4429.USERS]: profileUpdates } : {}),
   };
   if (since !== null) {
@@ -867,7 +875,12 @@ export function registerSyncRoutes(r: Router) {
  * MSC4429: profile changes of users sharing a room, limited to the fields the filter asks for.
  * The initial sync carries current values; users we no longer share any room with get `null`.
  */
-async function profileUpdatesFor(hs: Homeserver, p: SyncParams, memberships: Row[], memberChanges: () => Promise<Row[]>) {
+async function profileUpdatesFor(
+  hs: Homeserver,
+  p: SyncParams,
+  memberships: RowOf<"memberships">[],
+  memberChanges: () => Promise<RowOf<"memberships">[]>,
+) {
   const ids = (p.filter.profile_fields ?? p.filter[UNSTABLE.ORG.MATRIX.MSC4429.PROFILE_FIELDS])?.ids;
   if (!Array.isArray(ids) || !ids.length) return null;
   const wanted = new Set(ids.filter((x) => typeof x === "string"));

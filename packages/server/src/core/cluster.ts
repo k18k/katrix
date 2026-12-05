@@ -16,7 +16,8 @@ export interface ClusterAdapter {
   /** Run `fn` while holding a cluster-wide mutex for `key`. */
   lock<T>(key: string, fn: () => Promise<T>): Promise<T>;
   publish(channel: string, message: unknown): Promise<void>;
-  subscribe(channel: string, handler: (message: any) => void): void;
+  /** `T` is the caller's word for what instances of this server publish on `channel`, as with `get`. */
+  subscribe<T = unknown>(channel: string, handler: (message: T) => void): void;
   /** Ephemeral shared key-value storage. */
   get<T = unknown>(key: string): Promise<T | null>;
   set(key: string, value: unknown, ttlMs?: number): Promise<void>;
@@ -51,7 +52,7 @@ export function assertLeases() {
 export function localCluster(): ClusterAdapter {
   const sequences = new Map<string, number>();
   const locks = new Map<string, Promise<unknown>>();
-  const handlers = new Map<string, Set<(m: any) => void>>();
+  const handlers = new Map<string, Set<(m: unknown) => void>>();
   const kv = new Map<string, { value: unknown; expires: number }>();
   // Keys by namespace (up to the first ":"). `entries` is called on every stream position read, and scanning every key took
   // time in proportion to the registration sessions and other entries kept here; it looks only at one namespace now.
@@ -106,13 +107,13 @@ export function localCluster(): ClusterAdapter {
     async publish(channel, message) {
       for (const h of handlers.get(channel) ?? []) queueMicrotask(() => h(message));
     },
-    subscribe(channel, handler) {
+    subscribe<T>(channel: string, handler: (message: T) => void) {
       let set = handlers.get(channel);
       if (!set) handlers.set(channel, (set = new Set()));
-      set.add(handler);
+      set.add(handler as (m: unknown) => void); // ts-pro-exception: the subscriber names the type of the channel's messages
     },
-    async get(key) {
-      return (live(key)?.value ?? null) as any;
+    async get<T>(key: string) {
+      return (live(key)?.value ?? null) as T | null; // ts-pro-exception: the caller names the type it stored under the key
     },
     async set(key, value, ttlMs) {
       put(key, { value, expires: ttlMs ? Date.now() + ttlMs : 0 });

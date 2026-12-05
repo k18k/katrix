@@ -323,8 +323,8 @@ const STATEMENT_CACHE = 500;
 export interface SqliteDatabaseLike {
   exec(sql: string): unknown;
   prepare(sql: string): {
-    all(...params: any[]): unknown[];
-    run(...params: any[]): { changes: number | bigint };
+    all(...params: unknown[]): unknown[];
+    run(...params: unknown[]): { changes: number | bigint };
   };
 }
 

@@ -653,9 +653,11 @@ export function registerRoomRoutes(r: Router) {
         if (userId !== s.userId && !s.isAdmin) throw errors.forbidden("Only server admins can look up other users");
         if (!ctx.hs.isLocalUser(userId)) throw errors.notFound("Unknown user");
         const devices = await ctx.hs.db.findMany("devices", { where: [{ field: "user_id", value: userId }] });
-        const out: Record<string, { sessions: { connections: { ip: string; last_seen: number }[] }[] }> = {};
+        const out: Record<string, { sessions: { connections: { ip: string; last_seen?: number }[] }[] }> = {};
         for (const d of devices) {
-          out[d.device_id] = { sessions: [{ connections: d.last_seen_ip ? [{ ip: d.last_seen_ip, last_seen: d.last_seen_ts }] : [] }] };
+          out[d.device_id] = {
+            sessions: [{ connections: d.last_seen_ip ? [{ ip: d.last_seen_ip, last_seen: d.last_seen_ts ?? undefined }] : [] }],
+          };
         }
         return { user_id: userId, devices: out };
       },

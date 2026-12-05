@@ -127,7 +127,8 @@ export function registerUserRoutes(r: Router) {
       { field: "room_id", value: roomId },
       { field: "type", value: M.TAG },
     ]);
-    return isObject(row?.content?.tags) ? row!.content.tags : {};
+    const tags = row?.content.tags;
+    return isObject(tags) ? tags : {};
   };
   r.client(
     "GET",

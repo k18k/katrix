@@ -1,8 +1,7 @@
-import { isValidUserId, LOCALPART_RE, M } from "@katrix/shared";
+import { isObject, isValidUserId, LOCALPART_RE, M } from "@katrix/shared";
 import { errors } from "#core/errors.ts";
 import { randomString } from "#core/crypto.ts";
 import type { Homeserver } from "#homeserver.ts";
-import type { Row } from "#storage/types.ts";
 import { createUser } from "#api/account.ts";
 import { getState, membershipOf, powerLevels, userLevel } from "#core/authrules.ts";
 
@@ -156,12 +155,7 @@ export class AdminService {
     const from = opts.from ?? 0;
     const page = rows.slice(from, from + (opts.limit ?? 100));
     return {
-      rooms: await Promise.all(
-        page.map(async (r) => {
-          const room: Row = { ...r, joined_members: (await this.hs.rooms.joinedMembers(r.room_id)).length };
-          return room;
-        }),
-      ),
+      rooms: await Promise.all(page.map(async (r) => ({ ...r, joined_members: (await this.hs.rooms.joinedMembers(r.room_id)).length }))),
       total: rows.length,
     };
   }
@@ -201,7 +195,7 @@ export class AdminService {
           "relations",
           "notifications",
           "rooms",
-        ]) {
+        ] as const) {
           await db.delete(table, where);
         }
       });
@@ -267,7 +261,8 @@ export class AdminService {
         { field: "room_id", value: room.room_id },
         { field: "type", value: M.TAG },
       ]);
-      if (tag?.content?.tags?.[M.SERVER_NOTICE]) return room.room_id;
+      const tags = tag?.content.tags;
+      if (isObject(tags) && tags[M.SERVER_NOTICE]) return room.room_id;
     }
     const { room_id } = await this.hs.rooms.createRoom(noticeUser, {
       preset: "private_chat",

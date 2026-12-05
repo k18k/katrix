@@ -1,13 +1,15 @@
-import type { BatchQuery, DatabaseAdapter, FindManyOptions, Row, WhereClause } from "#storage/types.ts";
+import type { DatabaseAdapter, FindManyOptions, Row, WhereClause } from "#storage/types.ts";
+import type { AnyQuery, Database, RowOf } from "#storage/database.ts";
 import { readBatch } from "#storage/batch.ts";
+import type { UnreadCounts } from "#core/push.ts";
 
 /**
  * A read of `trackedReads`: from a value cache (`cached`), skipped as empty when a stream log says
  * nothing changed after a position (`unlessChanged`), or else from the database.
  */
 export interface TrackedRead {
-  query: BatchQuery;
-  cached?: { name: ValueName; key: string };
+  query: AnyQuery;
+  cached?: { name: RowCacheName; key: string };
   unlessChanged?: { log: StreamLogName; key: string; after: number };
 }
 
@@ -24,9 +26,14 @@ export function freeze<T>(value: T) {
  * Run `reads` like `readBatch`, but answer from the change tracker what it can (#51); the others
  * still go to the database together. Without a tracker (in a cluster), all go to the database.
  */
-export async function trackedReads(db: DatabaseAdapter, tracker: ChangeTracker | null, reads: TrackedRead[]) {
+export async function trackedReads<R extends readonly TrackedRead[]>(db: Database, tracker: ChangeTracker | null, reads: readonly [...R]) {
+  const rows = await untypedTrackedReads(db, tracker, reads);
+  return rows as { [I in keyof R]: RowOf<R[I]["query"]["model"]>[] }; // ts-pro-exception: the rows of read i are those of its model; the compiler cannot follow that through the loops below
+}
+
+async function untypedTrackedReads(db: Database, tracker: ChangeTracker | null, reads: readonly TrackedRead[]) {
   if (!tracker)
-    return readBatch(
+    return readBatch<AnyQuery[]>(
       db,
       reads.map((r) => r.query),
     );
@@ -34,13 +41,14 @@ export async function trackedReads(db: DatabaseAdapter, tracker: ChangeTracker |
   const pending: number[] = [];
   reads.forEach((read, i) => {
     const skip = read.unlessChanged;
-    if (skip && !tracker.logs[skip.log].changedAfter(skip.key, skip.after)) out[i] = [];
-    else if (read.cached && (out[i] = tracker.values[read.cached.name].peek(read.cached.key)) !== undefined) return;
+    if (skip && !tracker.logs[skip.log].changedAfter(skip.key, skip.after)) return void (out[i] = []);
+    const kept = read.cached && tracker.values[read.cached.name].peek(read.cached.key);
+    if (kept) out[i] = kept;
     else pending.push(i);
   });
   if (!pending.length) return out;
   const readAt = tracker.now();
-  const rows = await readBatch(
+  const rows = await readBatch<AnyQuery[]>(
     db,
     pending.map((i) => reads[i].query),
   );
@@ -187,15 +195,10 @@ export type StreamLogName =
   | "roomReceipts"
   | "roomMembers"
   | "roomPartialState";
+/** Value caches that keep the rows of a read (see `trackedReads`). */
+type RowCacheName = "userMemberships" | "ignoredUsers" | "oneTimeKeys" | "fallbackKeys";
 /** Value caches: values kept until their key is written. */
-export type ValueName =
-  | "userMemberships"
-  | "ignoredUsers"
-  | "oneTimeKeys"
-  | "fallbackKeys"
-  | "presenceRow"
-  | "readReceipts"
-  | "unreadCounts";
+export type ValueName = RowCacheName | "presenceRow" | "readReceipts" | "unreadCounts";
 
 const LOG_SIZE = 100_000;
 const CACHE_SIZE = 50_000;
@@ -251,7 +254,11 @@ function pinned(where: WhereClause[]) {
 
 export class ChangeTracker {
   readonly logs: Record<StreamLogName, ChangeLog>;
-  readonly values: Record<ValueName, ValueCache<any>>;
+  readonly values: Record<RowCacheName, ValueCache<Row[]>> & {
+    presenceRow: ValueCache<RowOf<"presence"> | null>;
+    readReceipts: ValueCache<unknown>;
+    unreadCounts: ValueCache<UnreadCounts>;
+  };
   private tick = 0;
 
   constructor() {
@@ -267,7 +274,7 @@ export class ChangeTracker {
       roomPartialState: log(),
     };
     const clock = () => this.tick;
-    const cache = () => new ValueCache<any>(CACHE_SIZE, clock);
+    const cache = <V>() => new ValueCache<V>(CACHE_SIZE, clock);
     this.values = {
       userMemberships: cache(),
       ignoredUsers: cache(),

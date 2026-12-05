@@ -1,7 +1,8 @@
 import { isObject } from "@katrix/shared";
 import { MatrixError, errors } from "#core/errors.ts";
 import type { Homeserver } from "#homeserver.ts";
-import type { Row, WhereClause } from "#storage/types.ts";
+import type { WhereClause } from "#storage/types.ts";
+import type { RowOf } from "#storage/database.ts";
 import type { RequestContext, Router } from "#http/router.ts";
 import { procedure } from "#http/procedure.ts";
 import { v } from "#core/vpm.ts";
@@ -46,7 +47,7 @@ async function countKeys(hs: Homeserver, userId: string, version: number) {
   ).length;
 }
 
-async function describe(hs: Homeserver, row: Row) {
+async function describe(hs: Homeserver, row: RowOf<"backup_versions">) {
   return {
     algorithm: row.algorithm,
     auth_data: row.auth_data,
@@ -72,8 +73,8 @@ function isBackupKey(
 }
 
 /** Whether `incoming` should replace `existing` according to the spec's key-selection rules. */
-function better(incoming: { first_message_index: number; forwarded_count: number; is_verified: boolean }, existing: Row | null) {
-  if (!existing) return true;
+function better(incoming: { first_message_index: number; forwarded_count: number; is_verified: boolean }, existing: unknown) {
+  if (!isBackupKey(existing)) return true;
   if (!!incoming.is_verified !== !!existing.is_verified) return !!incoming.is_verified;
   if (incoming.first_message_index !== existing.first_message_index) return incoming.first_message_index < existing.first_message_index;
   return incoming.forwarded_count < existing.forwarded_count;
@@ -203,7 +204,7 @@ export function registerBackupRoutes(r: Router) {
           { field: "session_id", value: sessionId },
         ];
         const existing = await hs.db.findOne("backup_keys", where);
-        if (!isBackupKey(data) || !better(data, existing?.data ?? null)) continue;
+        if (!isBackupKey(data) || !better(data, existing?.data)) continue;
         await hs.db.upsert("backup_keys", { user_id: s.userId, version: row.version, room_id: roomId, session_id: sessionId, data });
         changed = true;
       }

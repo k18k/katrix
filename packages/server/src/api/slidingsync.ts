@@ -81,14 +81,22 @@ interface RoomResponse {
   highlight_count?: number;
 }
 
-interface ConnectionState {
+export interface ConnectionState {
   /** Rooms already sent: a key of the config they were sent with, and their last counts. */
   rooms: Record<string, { config: string; counts: string }>;
   prevPos: number | null;
   toDeviceSince: number;
 }
 
-const BUMP_TYPES = new Set([M.ROOM.CREATE, M.ROOM.MESSAGE, M.ROOM.ENCRYPTED, M.STICKER, M.CALL.INVITE, M.POLL.START, M.BEACON_INFO]);
+const BUMP_TYPES = new Set<string>([
+  M.ROOM.CREATE,
+  M.ROOM.MESSAGE,
+  M.ROOM.ENCRYPTED,
+  M.STICKER,
+  M.CALL.INVITE,
+  M.POLL.START,
+  M.BEACON_INFO,
+]);
 
 async function loadConnection(hs: Homeserver, s: Session, connId: string) {
   return hs.db.findOne("sliding_sync_connections", [

@@ -33,6 +33,7 @@ import { ChangeTracker } from "#core/changes.ts";
 import { memoryAdapter } from "#storage/memory.ts";
 import { schema } from "#storage/schema.ts";
 import type { DatabaseAdapter } from "#storage/types.ts";
+import { typedDatabase, type Database } from "#storage/database.ts";
 import { Router } from "#http/router.ts";
 import { registerRoutes } from "#api/index.ts";
 import { addressPolicy, policyFetch, type AddressPolicy } from "#core/outbound.ts";
@@ -176,22 +177,22 @@ const consoleLogger: Logger = {
   error: (...a) => console.error("[matrix]", ...a),
 };
 
-const STREAM_TABLES: [string, string][] = [
-  ["events", "stream"],
-  ["account_data", "stream"],
-  ["receipts", "stream"],
-  ["to_device", "stream"],
-  ["device_keys", "stream"],
-  ["cross_signing_keys", "stream"],
-  ["device_list_changes", "stream"],
-  ["presence", "stream"],
-  ["memberships", "stream"],
-];
+const STREAM_TABLES = [
+  "events",
+  "account_data",
+  "receipts",
+  "to_device",
+  "device_keys",
+  "cross_signing_keys",
+  "device_list_changes",
+  "presence",
+  "memberships",
+] as const;
 
 export class Homeserver extends EventEmitter {
   readonly serverName: string;
   readonly config: ResolvedConfig;
-  readonly db: DatabaseAdapter;
+  readonly db: Database;
   /**
    * Where keys last changed, when this is the only instance on its database (no cluster
    * adapter): /sync skips the reads that would find nothing new (#51). Null in a cluster.
@@ -289,7 +290,7 @@ export class Homeserver extends EventEmitter {
     }
     // https://github.com/k18k/katrix/issues/43: reads issued together by
     // concurrent requests go to the database as one statement.
-    this.db = coalesceReads(this.changes ? this.changes.wrap(db) : db);
+    this.db = typedDatabase(coalesceReads(this.changes ? this.changes.wrap(db) : db));
     const media = options.mediaAdapter as MediaAdapter | undefined;
     this.media = media && typeof media.put === "function" ? media : memoryMedia();
     this.userAuth = resolveUserAuth(options.userAuthAdapter);
@@ -373,8 +374,8 @@ export class Homeserver extends EventEmitter {
         }
       }
     });
-    for (const [table, field] of STREAM_TABLES) {
-      const max = await this.db.max(table, field);
+    for (const table of STREAM_TABLES) {
+      const max = await this.db.max(table, "stream");
       if (max !== null) await this.streams.advanceTo(max);
     }
     const snap = await this.db.max("state_snapshots", "id");
@@ -389,7 +390,7 @@ export class Homeserver extends EventEmitter {
     // moved past the IDs already stored, so after a restart on the in-process cluster (its
     // sequences start at 0) audit entries, reports and appservice transactions reused IDs and
     // failed on the primary key. Every sequence that numbers rows starts past them now.
-    for (const model of ["federation_outbox", "audit_log", "event_reports", "user_reports", "appservice_outbox"])
+    for (const model of ["federation_outbox", "audit_log", "event_reports", "user_reports", "appservice_outbox"] as const)
       await this.cluster.advance(model, (await this.db.max(model, "id")) ?? 0);
     if (this.federation.enabled) this.federation.sender.start();
     this.delayedEvents.start();
@@ -458,9 +459,9 @@ export class Homeserver extends EventEmitter {
   }
 
   /** Run `fn` atomically when the database adapter supports transactions. */
-  transaction<T>(fn: (db: DatabaseAdapter) => Promise<T>) {
+  transaction<T>(fn: (db: Database) => Promise<T>) {
     // A transaction under a cluster lock whose lease was lost neither starts nor commits (#57).
-    const fenced = async (db: DatabaseAdapter) => {
+    const fenced = async (db: Database) => {
       assertLeases();
       const out = await fn(db);
       assertLeases();

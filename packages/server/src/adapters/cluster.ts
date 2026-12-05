@@ -25,7 +25,7 @@ function localQueue() {
 // ---------------------------------------------------------------------------
 
 interface PgClientLike {
-  query(text: string, values?: unknown[]): Promise<{ rows: any[]; rowCount: number | null }>;
+  query(text: string, values?: unknown[]): Promise<{ rows: Record<string, unknown>[]; rowCount: number | null }>;
   /** `release(err)` closes the connection instead of returning it to the pool. */
   release(err?: Error | boolean): void;
   on(event: "notification", listener: (msg: { channel: string; payload?: string }) => void): unknown;
@@ -33,7 +33,7 @@ interface PgClientLike {
 }
 
 export interface PgClusterPoolLike {
-  query(text: string, values?: unknown[]): Promise<{ rows: any[]; rowCount: number | null }>;
+  query(text: string, values?: unknown[]): Promise<{ rows: Record<string, unknown>[]; rowCount: number | null }>;
   connect(): Promise<PgClientLike>;
   on?(event: "error", listener: (err: Error) => void): unknown;
 }
@@ -53,7 +53,7 @@ const MAX_NOTIFY_PAYLOAD = 7000;
 export function postgresCluster(pool: PgClusterPoolLike, options: { tablePrefix?: string } = {}): ClusterAdapter {
   const seq = `"${options.tablePrefix ?? ""}cluster_sequences"`;
   const kv = `"${options.tablePrefix ?? ""}cluster_kv"`;
-  const handlers = new Map<string, Set<(m: any) => void>>();
+  const handlers = new Map<string, Set<(m: unknown) => void>>();
   const queue = localQueue();
   // Lock waiters on this instance, woken when another instance releases the lock they wait for.
   const waiting = new Map<string, Set<() => void>>();
@@ -70,7 +70,10 @@ export function postgresCluster(pool: PgClusterPoolLike, options: { tablePrefix?
       const timer = setTimeout(wake, ms);
       set.add(wake);
     });
-  handlers.set(RELEASED, new Set([(lockKey: string) => [...(waiting.get(lockKey) ?? [])].forEach((wake) => wake())]));
+  const wakeWaiters = (lockKey: unknown) => {
+    if (typeof lockKey === "string") [...(waiting.get(lockKey) ?? [])].forEach((wake) => wake());
+  };
+  handlers.set(RELEASED, new Set([wakeWaiters]));
   let listener: PgClientLike | null = null;
   // A Postgres restart must not end the process (#91, see ignorePgError).
   pool.on?.("error", ignorePgError);
@@ -86,7 +89,7 @@ export function postgresCluster(pool: PgClusterPoolLike, options: { tablePrefix?
       if (parsed.ref) {
         const res = await pool.query(`SELECT value FROM ${kv} WHERE key = $1`, [parsed.ref]);
         if (!res.rows[0]) return;
-        parsed = JSON.parse(res.rows[0].value); // ts-pro-exception: written by this adapter on another instance
+        parsed = JSON.parse(String(res.rows[0].value)); // ts-pro-exception: written by this adapter on another instance
       }
       for (const h of handlers.get(parsed.channel) ?? []) h(parsed.message);
     })().catch(() => {}); // ts-pro-exception: the adapter has no logger; a lost notification is recovered by the resync after reconnect (#92)
@@ -256,14 +259,14 @@ export function postgresCluster(pool: PgClusterPoolLike, options: { tablePrefix?
       }
       await q("SELECT pg_notify($1, $2)", [PG_CHANNEL, payload]);
     },
-    subscribe(channel, handler) {
+    subscribe<T>(channel: string, handler: (message: T) => void) {
       let set = handlers.get(channel);
       if (!set) handlers.set(channel, (set = new Set()));
-      set.add(handler);
+      set.add(handler as (m: unknown) => void); // ts-pro-exception: the subscriber names the type of the channel's messages
     },
     async get(key) {
       const res = await q(`SELECT value FROM ${kv} WHERE key = $1 AND (expires_at IS NULL OR expires_at > $2)`, [key, Date.now()]);
-      return res.rows[0] ? JSON.parse(res.rows[0].value) : null; // ts-pro-exception: written by this adapter
+      return res.rows[0] ? JSON.parse(String(res.rows[0].value)) : null; // ts-pro-exception: written by this adapter
     },
     async set(key, value, ttlMs) {
       await q(
@@ -284,13 +287,13 @@ export function postgresCluster(pool: PgClusterPoolLike, options: { tablePrefix?
     async delete(key) {
       await q(`DELETE FROM ${kv} WHERE key = $1`, [key]);
     },
-    async entries(prefix) {
+    async entries<T>(prefix: string) {
       const escaped = prefix.replace(/[\\%_]/g, (c) => `\\${c}`);
       const res = await q(`SELECT key, value FROM ${kv} WHERE key LIKE $1 AND (expires_at IS NULL OR expires_at > $2)`, [
         `${escaped}%`,
         Date.now(),
       ]);
-      return res.rows.map((r: any) => [r.key, JSON.parse(r.value)] as [string, any]); // ts-pro-exception: written by this adapter
+      return res.rows.map((r): [string, T] => [String(r.key), JSON.parse(String(r.value))]); // ts-pro-exception: written by this adapter
     },
     async close() {
       closed = true;

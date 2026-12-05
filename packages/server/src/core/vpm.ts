@@ -46,7 +46,7 @@ export interface Schema<O = unknown, I = O> {
 
 export type output<S> = S extends { readonly _types?: { output: infer O } } ? O : never;
 export type input<S> = S extends { readonly _types?: { input: infer I } } ? I : never;
-export type Shape = Record<string, Schema<any, any>>;
+export type Shape = Record<string, Schema<unknown, unknown>>;
 
 const issue = (issues: Issue[], path: Path, input: unknown, message: string, code: Issue["code"]) => {
   issues.push({ path, message, code, input });
@@ -115,7 +115,7 @@ type ObjectOutput<T extends Shape> = { [K in Exclude<keyof T, Optional<T>>]: out
 type Flat<T> = { [K in keyof T]: T[K] } & {};
 
 function objectOf<T extends Shape>(shape: T, unknownKeys: "strip" | "keep" | "reject", options?: Options) {
-  return typed<any>("object", isObject, options, (value, path, issues) => {
+  return typed<Record<string, unknown>>("object", isObject, options, (value, path, issues) => {
     const input = value as Record<string, unknown>;
     const out: Record<string, unknown> = unknownKeys === "keep" ? { ...input } : {};
     for (const [key, field] of Object.entries(shape)) {
@@ -138,11 +138,11 @@ export const v = {
   unknown: () => make<unknown>((value) => value),
   enum: <const T extends readonly string[]>(values: T, options?: Options) =>
     typed<T[number]>(values.map((x) => JSON.stringify(x)).join(" | "), (x) => values.includes(x as string), options),
-  array: <S extends Schema<any, any>>(item: S, options?: Options) =>
+  array: <S extends Schema<unknown, unknown>>(item: S, options?: Options) =>
     typed<output<S>[]>("array", Array.isArray, options, (value, path, issues) =>
       (value as unknown[]).map((x, i) => item._check(x, [...path, i], issues)),
     ) as Schema<output<S>[], input<S>[]>,
-  record: <V extends Schema<any, any>>(key: Schema<string>, value: V, options?: Options) =>
+  record: <V extends Schema<unknown, unknown>>(key: Schema<string>, value: V, options?: Options) =>
     typed<Record<string, output<V>>>("object", isObject, options, (input, path, issues) => {
       const out: Record<string, unknown> = {};
       for (const [k, x] of Object.entries(input as Record<string, unknown>)) {

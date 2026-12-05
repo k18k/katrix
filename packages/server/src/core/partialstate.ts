@@ -3,7 +3,7 @@ import { CLUSTER_RESYNC } from "#core/cluster.ts";
 import { EventEmitter } from "node:events";
 import { eventIdOf, roomVersionFeatures, stateKey } from "#core/events.ts";
 import type { Homeserver } from "#homeserver.ts";
-import type { Row } from "#storage/types.ts";
+import type { RowOf } from "#storage/database.ts";
 
 // MSC3902 "faster joins": a remote join with `omit_members=true` returns the room's state
 // without most membership events. The room is usable right away (sending, receiving, lazy
@@ -72,7 +72,7 @@ export class PartialStateService {
       (r) => r.completed_stream === null && (r.servers ?? []).includes(origin),
     );
     for (const row of rows) {
-      const pending: string[] = Array.isArray(row.pending_device_users) ? row.pending_device_users : [];
+      const pending = row.pending_device_users ?? [];
       if (pending.includes(userId)) continue;
       await this.hs.db.update("partial_state_rooms", [{ field: "room_id", value: row.room_id }], {
         pending_device_users: [...pending, userId],
@@ -179,7 +179,7 @@ export class PartialStateService {
     }
   }
 
-  private async tryResync(roomId: string, row: Row) {
+  private async tryResync(roomId: string, row: RowOf<"partial_state_rooms">) {
     const version = await this.hs.rooms.roomVersion(roomId);
     const join = await this.hs.rooms.getEvent(row.join_event_id);
     if (!version || !join) {

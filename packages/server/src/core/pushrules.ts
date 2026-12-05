@@ -65,17 +65,28 @@ function deepFreeze<T>(value: T) {
   return value;
 }
 
-async function readRules(hs: Homeserver, userId: string) {
+const isRules = (value: unknown): value is Rule[] => Array.isArray(value) && value.every(isObject);
+
+/** The ruleset the user saved (the kinds whose rules are lists of rules), or null when they saved none. */
+async function storedRules(hs: Homeserver, userId: string) {
   const row = await hs.db.findOne("account_data", [
     { field: "user_id", value: userId },
     { field: "room_id", value: "" },
     { field: "type", value: M.PUSH_RULES },
   ]);
-  if (!isObject(row?.content?.global)) return defaultRules(userId);
-  const rules: Ruleset = row!.content.global;
-  // Rulesets saved before a kind existed gain that kind's default rules.
+  const stored = row?.content.global;
+  if (!isObject(stored)) return null;
+  const rules: Ruleset = {};
+  for (const [kind, list] of Object.entries(stored)) if (isRules(list)) rules[kind] = list;
+  return rules;
+}
+
+async function readRules(hs: Homeserver, userId: string) {
   const defaults = defaultRules(userId);
-  for (const kind of KINDS) if (!Array.isArray(rules[kind])) rules[kind] = defaults[kind];
+  const rules = await storedRules(hs, userId);
+  if (!rules) return defaults;
+  // Rulesets saved before a kind existed gain that kind's default rules.
+  for (const kind of KINDS) rules[kind] ??= defaults[kind];
   return rules;
 }
 
@@ -98,13 +109,8 @@ export function copyRoomPushRules(hs: Homeserver, userId: string, oldRoomId: str
 }
 
 async function copyRules(hs: Homeserver, userId: string, oldRoomId: string, newRoomId: string) {
-  const row = await hs.db.findOne("account_data", [
-    { field: "user_id", value: userId },
-    { field: "room_id", value: "" },
-    { field: "type", value: M.PUSH_RULES },
-  ]);
-  if (!isObject(row?.content?.global)) return;
-  const rules: Ruleset = row!.content.global;
+  const rules = await storedRules(hs, userId);
+  if (!rules) return;
   let changed = false;
   for (const kind of KINDS) {
     const list = rules[kind] ?? [];

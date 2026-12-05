@@ -6,6 +6,13 @@ export interface FieldDef {
   required?: boolean;
 }
 
+/** A JSON field whose values this server writes as `T` (see `RowOf` in storage/database.ts). */
+export interface JsonFieldDef<T> extends FieldDef {
+  type: "json";
+  /** Never set: it only carries the type of the stored value. */
+  readonly holds?: T;
+}
+
 export interface ModelDef {
   fields: Record<string, FieldDef>;
   /** Primary key, possibly composite. */
@@ -25,7 +32,7 @@ export interface WhereClause {
   operator?: Operator;
 }
 
-export type Row = Record<string, any>;
+export type Row = Record<string, unknown>;
 
 /** How a `findManyBatch` is run. */
 export interface BatchOptions {
@@ -42,13 +49,13 @@ export interface BatchQuery {
   opts?: FindManyOptions;
 }
 
-export interface FindManyOptions {
+export interface FindManyOptions<F extends string = string> {
   where?: WhereClause[];
   /**
    * Only these fields are needed. Adapters should read just these (a smaller query and less to
    * parse); one that ignores the option and returns whole rows is still correct.
    */
-  fields?: string[];
+  fields?: F[];
   sortBy?: { field: string; direction: "asc" | "desc" };
   limit?: number;
 }

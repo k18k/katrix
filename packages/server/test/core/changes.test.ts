@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { ChangeLog, ChangeTracker, trackedReads } from "#core/changes.ts";
 import { sqliteAdapter } from "#storage/sql.ts";
 import { schema } from "#storage/schema.ts";
+import { typedDatabase, type ModelQuery } from "#storage/database.ts";
 
 // https://github.com/k18k/katrix/issues/51
 
@@ -24,13 +25,14 @@ test("a change log answers 'unchanged' only when it knows", () => {
 
 async function tracked() {
   const tracker = new ChangeTracker();
-  const db = tracker.wrap(sqliteAdapter(new DatabaseSync(":memory:")));
+  const db = typedDatabase(tracker.wrap(sqliteAdapter(new DatabaseSync(":memory:"))));
   await db.migrate!(schema);
   tracker.start(0);
   return { tracker, db };
 }
 
-const membershipsOf = (userId: string) => ({ model: "memberships", opts: { where: [{ field: "user_id", value: userId }] } });
+const membershipsOf = (userId: string) =>
+  ({ model: "memberships", opts: { where: [{ field: "user_id", value: userId }] } }) satisfies ModelQuery<"memberships">;
 
 test("writes after the token are seen; none means no read", async () => {
   const { tracker, db } = await tracked();

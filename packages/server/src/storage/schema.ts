@@ -1,4 +1,9 @@
-import type { Schema } from "#storage/types.ts";
+import type { CrossSigningKey, DeviceKeys, KeyObject } from "@katrix/shared";
+import type { JsonFieldDef, Schema } from "#storage/types.ts";
+import type { PDU } from "#core/events.ts";
+import type { StateIds } from "#core/stateres.ts";
+import type { SyncFilter } from "#api/filters.ts";
+import type { ConnectionState } from "#api/slidingsync.ts";
 
 const s = { type: "string" } as const;
 const sn = { type: "string", required: false } as const;
@@ -6,9 +11,12 @@ const n = { type: "number" } as const;
 const nn = { type: "number", required: false } as const;
 const b = { type: "boolean" } as const;
 const bn = { type: "boolean", required: false } as const;
-const j = { type: "json" } as const;
+/** A JSON field holding `T`: what this server writes there, so rows read back are typed without a check. */
+const json = <T = unknown>(): JsonFieldDef<T> & { required?: never } => ({ type: "json" });
+const jsonOrNull = <T = unknown>(): JsonFieldDef<T> & { required: false } => ({ type: "json", required: false });
+const j = json();
 
-export const schema: Schema = {
+export const schema = {
   users: {
     fields: {
       user_id: s,
@@ -68,20 +76,20 @@ export const schema: Schema = {
       type: s,
       state_key: sn,
       sender: s,
-      json: j,
+      json: json<PDU>(),
       state_snapshot: n,
       txn_id: sn,
       txn_token: sn,
       redacted_by: sn,
       /** Some prev_events were never fetched: clients must treat the timeline as limited here. */
-      gap: { type: "boolean", required: false },
+      gap: bn,
     },
     primaryKey: ["event_id"],
     indexes: [["room_id", "stream"], ["stream"], ["txn_id"]],
   },
   state_snapshots: {
     // `state` holds only the changes relative to `prev`; rows without `prev` are full snapshots.
-    fields: { id: n, room_id: s, prev: nn, depth: nn, state: j },
+    fields: { id: n, room_id: s, prev: nn, depth: nn, state: json<StateIds>() },
     primaryKey: ["id"],
   },
   relations: {
@@ -96,10 +104,10 @@ export const schema: Schema = {
       room_id: s,
       join_event_id: s,
       origin: s,
-      servers: j,
+      servers: json<string[]>(),
       created_ts: n,
       completed_stream: nn,
-      pending_device_users: { type: "json", required: false },
+      pending_device_users: jsonOrNull<string[]>(),
     },
     primaryKey: ["room_id"],
   },
@@ -110,7 +118,7 @@ export const schema: Schema = {
     indexes: [["parent_id"]],
   },
   profile_fields: {
-    fields: { user_id: s, field: s, value: { type: "json", required: false }, stream: n },
+    fields: { user_id: s, field: s, value: jsonOrNull(), stream: n },
     primaryKey: ["user_id", "field"],
     indexes: [["stream"]],
   },
@@ -124,7 +132,7 @@ export const schema: Schema = {
     primaryKey: ["token"],
   },
   notifications: {
-    fields: { user_id: s, room_id: s, event_id: s, stream: n, highlight: b, thread_id: s, actions: j, ts: n },
+    fields: { user_id: s, room_id: s, event_id: s, stream: n, highlight: b, thread_id: s, actions: json<unknown[]>(), ts: n },
     primaryKey: ["user_id", "event_id"],
     indexes: [
       // Unread counts read a user's notifications in a room after a position (#36).
@@ -142,7 +150,7 @@ export const schema: Schema = {
     primaryKey: ["token"],
   },
   sliding_sync_connections: {
-    fields: { user_id: s, device_id: s, conn_id: s, pos: n, state: j, updated_ts: n },
+    fields: { user_id: s, device_id: s, conn_id: s, pos: n, state: json<ConnectionState>(), updated_ts: n },
     primaryKey: ["user_id", "device_id", "conn_id"],
   },
   current_state: {
@@ -162,7 +170,7 @@ export const schema: Schema = {
     indexes: [["room_id"]],
   },
   account_data: {
-    fields: { user_id: s, room_id: s, type: s, content: j, stream: n },
+    fields: { user_id: s, room_id: s, type: s, content: json<Record<string, unknown>>(), stream: n },
     primaryKey: ["user_id", "room_id", "type"],
   },
   receipts: {
@@ -171,29 +179,29 @@ export const schema: Schema = {
     indexes: [["stream"]],
   },
   to_device: {
-    fields: { stream: n, user_id: s, device_id: s, sender: s, type: s, content: j },
+    fields: { stream: n, user_id: s, device_id: s, sender: s, type: s, content: json<Record<string, unknown>>() },
     primaryKey: ["stream", "user_id", "device_id"],
     indexes: [["user_id", "device_id"]],
   },
   filters: {
-    fields: { user_id: s, filter_id: s, filter: j },
+    fields: { user_id: s, filter_id: s, filter: json<SyncFilter>() },
     primaryKey: ["user_id", "filter_id"],
   },
   device_keys: {
-    fields: { user_id: s, device_id: s, keys: j, stream: n },
+    fields: { user_id: s, device_id: s, keys: json<DeviceKeys>(), stream: n },
     primaryKey: ["user_id", "device_id"],
   },
   one_time_keys: {
-    fields: { user_id: s, device_id: s, key_id: s, algorithm: s, key: j, fallback: b, used: b, seq: n },
+    fields: { user_id: s, device_id: s, key_id: s, algorithm: s, key: json<KeyObject | string>(), fallback: b, used: b, seq: n },
     primaryKey: ["user_id", "device_id", "key_id"],
   },
   // Fallback keys have their own key ID space (clients may reuse one-time key IDs), one per algorithm.
   fallback_keys: {
-    fields: { user_id: s, device_id: s, algorithm: s, key_id: s, key: j, used: b },
+    fields: { user_id: s, device_id: s, algorithm: s, key_id: s, key: json<KeyObject | string>(), used: b },
     primaryKey: ["user_id", "device_id", "algorithm"],
   },
   cross_signing_keys: {
-    fields: { user_id: s, key_type: s, key: j, stream: n },
+    fields: { user_id: s, key_type: s, key: json<CrossSigningKey>(), stream: n },
     primaryKey: ["user_id", "key_type"],
   },
   key_signatures: {
@@ -216,11 +224,11 @@ export const schema: Schema = {
     primaryKey: ["media_id"],
   },
   pushers: {
-    fields: { user_id: s, app_id: s, pushkey: s, device_id: sn, pusher: j },
+    fields: { user_id: s, app_id: s, pushkey: s, device_id: sn, pusher: json<Record<string, unknown>>() },
     primaryKey: ["user_id", "app_id", "pushkey"],
   },
   backup_versions: {
-    fields: { user_id: s, version: n, algorithm: s, auth_data: j, etag: n, deleted: b },
+    fields: { user_id: s, version: n, algorithm: s, auth_data: json<Record<string, unknown>>(), etag: n, deleted: b },
     primaryKey: ["user_id", "version"],
   },
   backup_keys: {
@@ -234,7 +242,7 @@ export const schema: Schema = {
   outliers: {
     // Events we know about but that are not part of the room timeline: auth/state
     // events received during joins, rejected events and soft-failed events.
-    fields: { event_id: s, room_id: s, json: j, state_snapshot: nn, rejected: sn, soft_failed: b },
+    fields: { event_id: s, room_id: s, json: json<PDU>(), state_snapshot: nn, rejected: sn, soft_failed: b },
     primaryKey: ["event_id"],
   },
   forward_extremities: {
@@ -242,7 +250,7 @@ export const schema: Schema = {
     primaryKey: ["room_id", "event_id"],
   },
   federation_outbox: {
-    fields: { id: n, destination: s, kind: s, payload: j, created_ts: n },
+    fields: { id: n, destination: s, kind: s, payload: json<Record<string, unknown>>(), created_ts: n },
     primaryKey: ["id"],
     indexes: [["destination"]],
   },
@@ -251,7 +259,7 @@ export const schema: Schema = {
     primaryKey: ["destination"],
   },
   remote_devices: {
-    fields: { user_id: s, device_id: s, keys: j, display_name: sn, stream_id: n },
+    fields: { user_id: s, device_id: s, keys: json<DeviceKeys>(), display_name: sn, stream_id: n },
     primaryKey: ["user_id", "device_id"],
   },
   remote_device_lists: {
@@ -270,7 +278,7 @@ export const schema: Schema = {
       room_id: s,
       event_type: s,
       state_key: sn,
-      content: j,
+      content: json<Record<string, unknown>>(),
       delay_ms: n,
       send_at: n,
       running_since: n,
@@ -280,7 +288,17 @@ export const schema: Schema = {
     indexes: [["user_id"], ["send_at"], ["room_id"]],
   },
   audit_log: {
-    fields: { id: n, ts: n, action: s, actor: sn, target: sn, ip: sn, user_agent: sn, outcome: s, details: j },
+    fields: {
+      id: n,
+      ts: n,
+      action: s,
+      actor: sn,
+      target: sn,
+      ip: sn,
+      user_agent: sn,
+      outcome: s,
+      details: json<Record<string, unknown>>(),
+    },
     primaryKey: ["id"],
     indexes: [["ts"], ["actor"], ["action"]],
   },
@@ -333,4 +351,4 @@ export const schema: Schema = {
     fields: { key_id: s, seed: s },
     primaryKey: ["key_id"],
   },
-};
+} satisfies Schema;

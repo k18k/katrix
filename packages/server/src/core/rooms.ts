@@ -15,7 +15,7 @@ import {
 import { resolveState, type StateIds } from "#core/stateres.ts";
 import { generateRoomId } from "#core/ids.ts";
 import type { Homeserver } from "#homeserver.ts";
-import type { Row } from "#storage/types.ts";
+import type { NewRow, RowOf } from "#storage/database.ts";
 import { copyRoomPushRules } from "#core/pushrules.ts";
 import { initialPowerLevels, parseCreateRoom } from "#core/createroom.ts";
 
@@ -218,7 +218,7 @@ export class RoomService {
     return (await this.roomVersion(roomId)) !== null;
   }
 
-  rowToStored(row: Row) {
+  rowToStored(row: RowOf<"events">) {
     // v12 create events carry no room_id in their PDU; add it back for local use.
     const pdu = row.json.room_id ? row.json : { ...row.json, room_id: row.room_id };
     return { pdu, stream: row.stream, snapshot: row.state_snapshot, txnId: row.txn_id, txnToken: row.txn_token, gap: !!row.gap };
@@ -669,7 +669,7 @@ export class RoomService {
           await db.delete("events", [{ field: "event_id", value: pdu.event_id }]);
           await db.delete("relations", [{ field: "event_id", value: pdu.event_id }]);
           await db.upsert("outliers", {
-            event_id: pdu.event_id,
+            event_id: pdu.event_id!,
             room_id: roomId,
             json: pdu,
             state_snapshot: null,
@@ -759,7 +759,7 @@ export class RoomService {
             await db.upsert("memberships", {
               room_id: roomId,
               user_id: sk,
-              membership: pdus.get(newIds[k])?.content?.membership ?? "leave",
+              membership: stringOrUndefined(pdus.get(newIds[k])?.content?.membership) ?? "leave",
               event_id: newIds[k],
               stream,
               forgotten: false,
@@ -820,7 +820,7 @@ export class RoomService {
 
       // State snapshot: reuse the predecessor's for non-state events; otherwise store a delta or a full snapshot.
       let snapshot: number;
-      let snapshotRow: Row | null = null;
+      let snapshotRow: (NewRow<"state_snapshots"> & { depth: number }) | null = null;
       if (!isState && before.snapshot !== null && before.snapshot !== 0) {
         snapshot = before.snapshot;
       } else {
@@ -960,7 +960,7 @@ export class RoomService {
             await db.upsert("memberships", {
               room_id: roomId,
               user_id: sk,
-              membership: member?.content?.membership ?? "leave",
+              membership: stringOrUndefined(member?.content?.membership) ?? "leave",
               event_id: change.eventId,
               stream,
               forgotten: false,
@@ -1112,9 +1112,9 @@ export class RoomService {
    * read every membership change on the server since their token and kept those in the user's
    * rooms; while many users joined, each sync parsed thousands of rows. This reads those rooms only.
    */
-  async membershipChangesSince(userId: string, since: number, mine?: Row[]) {
+  async membershipChangesSince(userId: string, since: number, mine?: RowOf<"memberships">[]) {
     const own = mine ?? (await this.hs.db.findMany("memberships", { where: [{ field: "user_id", value: userId }] }));
-    const rooms = [...new Set(own.map((m) => m.room_id as string))];
+    const rooms = [...new Set(own.map((m) => m.room_id))];
     if (rooms.length === 0) return [];
     return this.hs.db.findMany("memberships", {
       where: [
@@ -1217,8 +1217,10 @@ export class RoomService {
           { field: "state_key", value: userId },
         ],
       });
-      memberHistory = rows.map((r) => ({ stream: r.stream, membership: r.json.content?.membership }));
-      return memberHistory;
+      return (memberHistory = rows.map((r) => ({
+        stream: r.stream,
+        membership: stringOrUndefined(r.json.content?.membership) ?? "leave",
+      })));
     };
     const out: StoredEvent[] = [];
     for (const raw of events) {
@@ -1453,29 +1455,31 @@ export class RoomService {
    */
   async recordRemoteMembership(pdu: PDU, version: string) {
     void version;
+    const eventId = pdu.event_id!;
+    const userId = pdu.state_key!;
     await this.hs.db.upsert("outliers", {
-      event_id: pdu.event_id,
+      event_id: eventId,
       room_id: pdu.room_id,
       json: pdu,
       state_snapshot: null,
       rejected: null,
       soft_failed: false,
     });
-    this.outlierCache.delete(pdu.event_id!);
+    this.outlierCache.delete(eventId);
     if (!(await this.serverIsJoined(pdu.room_id))) {
       await this.hs.streams.write((stream) =>
         this.hs.db.upsert("memberships", {
           room_id: pdu.room_id,
-          user_id: pdu.state_key,
-          membership: pdu.content?.membership,
-          event_id: pdu.event_id,
+          user_id: userId,
+          membership: stringOrUndefined(pdu.content?.membership) ?? "leave",
+          event_id: eventId,
           stream,
           forgotten: false,
         }),
       );
     }
     this.sharingCache.clear();
-    this.invalidate({ events: [pdu.event_id!], sharing: true });
-    this.hs.notifier.notify([pdu.state_key!]);
+    this.invalidate({ events: [eventId], sharing: true });
+    this.hs.notifier.notify([userId]);
   }
 }

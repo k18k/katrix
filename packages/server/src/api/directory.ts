@@ -3,7 +3,7 @@ import { MatrixError, errors } from "#core/errors.ts";
 import { getState, membershipOf, powerLevels, userLevel } from "#core/authrules.ts";
 import { type Session } from "#core/auth.ts";
 import type { Homeserver } from "#homeserver.ts";
-import type { Row } from "#storage/types.ts";
+import type { RowOf } from "#storage/database.ts";
 import type { RequestContext, Router } from "#http/router.ts";
 import { procedure } from "#http/procedure.ts";
 import { body } from "#http/input.ts";
@@ -42,7 +42,7 @@ async function publicRooms(ctx: RequestContext, body: Record<string, unknown>) {
   };
 }
 
-async function canDeleteAlias(hs: Homeserver, s: Session, alias: Row) {
+async function canDeleteAlias(hs: Homeserver, s: Session, alias: RowOf<"room_aliases">) {
   if (alias.creator === s.userId || s.isAdmin) return true;
   const version = await hs.rooms.roomVersion(alias.room_id);
   if (!version) return false;

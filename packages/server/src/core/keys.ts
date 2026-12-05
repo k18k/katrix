@@ -12,7 +12,8 @@ import {
 } from "@katrix/shared";
 import { errors } from "#core/errors.ts";
 import type { Homeserver } from "#homeserver.ts";
-import type { FindManyOptions, Row } from "#storage/types.ts";
+import type { FindManyOptions } from "#storage/types.ts";
+import type { RowOf } from "#storage/database.ts";
 
 // https://github.com/k18k/katrix/issues/128: the key objects were Record<string, any>, so the keys fetched from other servers
 // were handed to clients unchecked. They have the spec types now: local keys were checked on upload, and remote ones are
@@ -159,8 +160,7 @@ export class KeyService {
       for (const row of rows) {
         if (wanted && !wanted.has(row.device_id)) continue;
         if (!names.has(row.device_id)) continue;
-        const stored: DeviceKeys = row.keys;
-        const keys = await this.withSignatures({ userId, keyId: `${row.device_id}`, key: stored });
+        const keys = await this.withSignatures({ userId, keyId: `${row.device_id}`, key: row.keys });
         const name = names.get(row.device_id);
         out[row.device_id] = { ...keys, unsigned: { ...keys.unsigned, ...(name ? { device_display_name: name } : {}) } };
       }
@@ -168,11 +168,10 @@ export class KeyService {
       const csRows = await this.hs.db.findMany("cross_signing_keys", { where: [{ field: "user_id", value: userId }] });
       for (const cs of csRows) {
         if (cs.key_type === "user_signing" && userId !== requester) continue;
-        const pub = Object.values(cs.key.keys ?? {})[0] as string;
+        const pub = Object.values(cs.key.keys)[0];
         const section =
           cs.key_type === "master" ? "master_keys" : cs.key_type === "self_signing" ? "self_signing_keys" : "user_signing_keys";
-        const stored: CrossSigningKey = cs.key;
-        result[section][userId] = await this.withSignatures({ userId, keyId: pub, key: stored });
+        result[section][userId] = await this.withSignatures({ userId, keyId: pub, key: cs.key });
       }
     }
     if (Object.keys(remote).length && requester) {
@@ -374,7 +373,7 @@ export class KeyService {
     userId: string,
     since: number,
     upTo: number,
-    known: { memberChanges?: Row[]; deviceRows?: Row[]; joinedRooms?: string[] } = {},
+    known: { memberChanges?: RowOf<"memberships">[]; deviceRows?: RowOf<"device_list_changes">[]; joinedRooms?: string[] } = {},
   ) {
     const sharing = await this.hs.rooms.usersSharingRooms(userId);
     const rows = known.deviceRows ?? (await this.hs.db.findMany("device_list_changes", deviceListChangesQuery(sharing, since)));
@@ -418,13 +417,13 @@ export class KeyService {
  * on the server since `since`; it asks for the users sharing a room only (up to a size where an IN
  * list stays reasonable for the database).
  */
-export function deviceListChangesQuery(sharing: Set<string>, since: number): FindManyOptions {
+export function deviceListChangesQuery(sharing: Set<string>, since: number) {
   return {
     where: [
       { field: "stream", operator: "gt", value: since },
       ...(sharing.size <= 5000 ? [{ field: "user_id", operator: "in" as const, value: [...sharing] }] : []),
     ],
-  };
+  } satisfies FindManyOptions;
 }
 
 interface RemoteKeys {
