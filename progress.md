@@ -4,7 +4,7 @@ State on 2026-12-05, end of day. Newest first.
 
 ## Decided today
 
-- **/sync goes to per-user inboxes.** A proof of concept (branch `inbox-poc`, option `inbox`, not merged) writes one row per local member when an event is stored and lets `/sync` return the user's rows. Same k6 scenario, SQLite, server on a Mac, inbox against the current sync:
+- **/sync is to go to per-user inboxes, if the cluster case holds up (see below).** A proof of concept (branch `inbox-poc`, option `inbox`, not merged) writes one row per local member when an event is stored and lets `/sync` return the user's rows. Same k6 scenario, SQLite, server on a Mac, inbox against the current sync:
 
   | Run | Inbox: delivery p50 / p95 | Current: delivery p50 / p95 |
   |---|---|---|
@@ -12,7 +12,16 @@ State on 2026-12-05, end of day. Newest first.
   | 150 messages/s | 4 ms / 15 ms | 650 ms / 1.3 s |
   | 50 messages/s on slow cores | 0.47 s / 4.8 s | 10.9 s / 17.2 s |
 
-  The load test of the branch on GitHub's runner (run 47533321875, with the Postgres setups) was not read yet.
+  **On GitHub's runner the picture is mixed** (run 47533321875 for the branch, run 47527938535 for the code without inboxes; one run each, and runs there vary):
+
+  | Setup | Inbox: delivery p50 / p95 | Current: delivery p50 / p95 |
+  |---|---|---|
+  | SQLite | 0.69 s / 1.0 s | 1.2 s / 1.9 s |
+  | Postgres, no cluster | 0.60 s / 2.0 s | 0.83 s / 1.2 s |
+  | Postgres cluster, 1 node | 2.0 s / 6.2 s (thresholds crossed, 98% sent) | 1.4 s / 1.8 s |
+  | Postgres cluster, 2 nodes | 7.6 s / 17.1 s (thresholds crossed, 75% sent) | 1.7 s / 2.6 s |
+
+  So the inbox is faster on SQLite and slower on a Postgres cluster as the proof of concept stands. Not yet looked into; the likely causes are that in a cluster every sync still makes its other per-user reads, and the inbox adds writes (rows per member, the state copy on every join) under the cluster's locks. The direction is only settled once the cluster case is understood.
 - **#138 (sync rewrite after Synapse) is dropped** for the inbox design. Its trial (shared room reads, kept unread counts; branch `sync-138-trial`) used about 16% less CPU but did not improve delivery under load.
 - **The public API does not break.** Applications such as Vatro call `homeserver.rooms`, `.auth`, `.admin`, `.db` and `.streams`; `packages/server/test/api/embedding.test.ts` pins what they use.
 
