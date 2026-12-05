@@ -1,1 +1,1 @@
-{"schemaVersion":1,"label":"load · Postgres cluster ×2","message":"303 req/s · delivery p95 14.3 s · thresholds crossed · only 85% of messages sent","color":"red"}
+{"schemaVersion":1,"label":"load · Postgres cluster ×2","message":"376 req/s · delivery p95 9.0 s · thresholds crossed · only 92% of messages sent","color":"red"}

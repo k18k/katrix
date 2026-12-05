@@ -1,1 +1,1 @@
-{"schemaVersion":1,"label":"load · Postgres","message":"661 req/s · delivery p95 3.1 s · thresholds crossed","color":"red"}
+{"schemaVersion":1,"label":"load · Postgres","message":"841 req/s · delivery p95 1.9 s","color":"green"}
