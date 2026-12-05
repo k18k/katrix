@@ -2,4 +2,4 @@
 "@katrix/server": patch
 ---
 
-Breaking for code that calls the room service directly: `homeserver.rooms.createRoom`, `homeserver.rooms.filterVisible` and `homeserver.rooms.canPeek` became functions exported by the package, which take the homeserver first: `createRoom(homeserver, sender, body)`, `filterVisible(homeserver, userId, roomId, events)`, `canPeek(homeserver, roomId, userId)`. Behaviour is unchanged. https://github.com/k18k/katrix/issues/131
+`homeserver.rooms` has its membership methods again: `join`, `invite`, `setMembership`, `resolveRoom`, `resolveRoomIdOrAlias`, `removeGuests` and `propagateProfile`. 0.4.1 moved them to `homeserver.membership`, which broke applications written for 0.4.0; both work now. `createRoom`, `filterVisible` and `canPeek` stay on `homeserver.rooms` as well, and are also exported as functions (`createRoom(homeserver, sender, body)`). https://github.com/k18k/katrix/issues/146

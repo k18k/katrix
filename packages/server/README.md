@@ -397,6 +397,27 @@ await hs.admin.deleteRoom(roomId, { purge: true });
 await hs.admin.sendServerNotice("@alice:example.com", { msgtype: M.TEXT, body: "Maintenance tonight" });
 ```
 
+An application that has the homeserver inside it (its own accounts, the homeserver for chat) uses the
+same objects, so it needs no SQL against the homeserver's tables and no rows written by hand:
+
+```ts
+const session = await hs.auth.createSession(userId, { displayName: "My app" }); // { access_token, device_id }
+const { room_id } = await hs.rooms.createRoom(userId, { preset: "private_chat", invite: [supportId] });
+await hs.rooms.join(supportId, room_id);
+await hs.rooms.sendEvent(room_id, userId, { type: M.ROOM.MESSAGE, content: { msgtype: M.TEXT, body: "Hello" } });
+
+// Account data, without writing the row and its stream position yourself.
+await hs.admin.setAccountData({ userId, type: "com.example.session", content: { deviceId: session.device_id } });
+await hs.admin.getAccountData({ userId, type: "com.example.session" }); // the content, or null
+
+// Let an identity of one of `sso.providers` sign in as an existing account.
+await hs.admin.linkSsoIdentity({ providerId: "my-idp", subject: person.id, userId });
+
+// Remove a password (the account then signs in through SSO or a login token). True for the one call
+// that removed it, also among several instances; that call signs the user's devices out.
+await hs.admin.removePassword({ userId });
+```
+
 `M` (exported from the package) holds the Matrix identifiers as one readonly object:
 `M.ROOM.MEMBER` is `"m.room.member"`, `M.LOGIN.PASSWORD` is `"m.login.password"`.
 `UNSTABLE` does the same for unstable and vendor identifiers:

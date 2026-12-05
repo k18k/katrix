@@ -1,3 +1,4 @@
+import { getAccountData, setAccountData, type AccountDataKey } from "#core/accountdata.ts";
 import { createRoom } from "#core/createroom.ts";
 import { isObject, isValidUserId, LOCALPART_RE, M } from "@katrix/shared";
 import { errors } from "#core/errors.ts";
@@ -80,6 +81,43 @@ export class AdminService {
     if (!(await this.hs.db.update("users", [{ field: "user_id", value: userId }], { password_hash: hash })))
       throw errors.notFound("Unknown user");
     if (logoutDevices) await this.hs.auth.deleteAllDevices(userId);
+  }
+
+  /**
+   * Remove a user's password, so that they sign in another way (SSO, a login token). Resolves to whether there was one:
+   * of calls made at once, also from several instances, exactly one gets `true`, and that call signs the user's devices
+   * out unless `logoutDevices` is false.
+   */
+  async removePassword(user: { userId: string; logoutDevices?: boolean }) {
+    const removed = await this.hs.db.update(
+      "users",
+      [
+        { field: "user_id", value: user.userId },
+        { field: "password_hash", operator: "ne", value: null },
+      ],
+      { password_hash: null },
+    );
+    if (removed && user.logoutDevices !== false) await this.hs.auth.deleteAllDevices(user.userId);
+    return removed > 0;
+  }
+
+  /** A user's account data of a type (in a room, with `roomId`): its content, or null when there is none. */
+  getAccountData(key: AccountDataKey) {
+    return getAccountData(this.hs, key);
+  }
+
+  /** Set a user's account data of a type (in a room, with `roomId`); their clients get it with their next /sync. */
+  setAccountData(data: AccountDataKey & { content: Record<string, unknown> }) {
+    return setAccountData(this.hs, data);
+  }
+
+  /**
+   * Let an identity of an SSO provider (`providerId` as in `sso.providers`, `subject` as the provider names the person)
+   * sign in as an existing account. A link that exists is moved to `userId`.
+   */
+  async linkSsoIdentity(link: { providerId: string; subject: string; userId: string }) {
+    if (!(await this.getUser(link.userId))) throw errors.notFound("Unknown user");
+    await this.hs.db.upsert("sso_identities", { idp_id: link.providerId, subject: link.subject, user_id: link.userId });
   }
 
   /** Deactivate an account: leave all rooms, log out everywhere and (optionally) erase the profile. */

@@ -1,3 +1,4 @@
+import { getAccountData, setAccountData, type AccountDataKey } from "#core/accountdata.ts";
 import { canonicalJson, isObject, M } from "@katrix/shared";
 import { errors } from "#core/errors.ts";
 import type { Homeserver } from "#homeserver.ts";
@@ -23,20 +24,11 @@ export const keysClaimBody = body({
 
 const SERVER_MANAGED_TYPES: readonly string[] = [M.FULLY_READ, M.PUSH_RULES];
 
-async function setAccountData(hs: Homeserver, userId: string, roomId: string, type: string, content: Record<string, unknown>) {
-  await hs.streams.write((stream) => hs.db.upsert("account_data", { user_id: userId, room_id: roomId, type, content, stream }));
-  hs.notifier.notify([userId]);
-}
-
-async function getAccountData(hs: Homeserver, userId: string, roomId: string, type: string) {
-  const row = await hs.db.findOne("account_data", [
-    { field: "user_id", value: userId },
-    { field: "room_id", value: roomId },
-    { field: "type", value: type },
-  ]);
-  // Deleted account data is stored as empty content.
-  if (!row || Object.keys(row.content ?? {}).length === 0) throw errors.notFound("Account data not found");
-  return row.content;
+/** A user's account data for the client API: 404 when there is none. */
+async function readAccountData(hs: Homeserver, key: AccountDataKey) {
+  const content = await getAccountData(hs, key);
+  if (!content) throw errors.notFound("Account data not found");
+  return content;
 }
 
 async function checkUser(ctx: RequestContext) {
@@ -57,7 +49,7 @@ export function registerUserRoutes(r: Router) {
       handler: async (ctx) => {
         const s = await checkUser(ctx);
         if (SERVER_MANAGED_TYPES.includes(ctx.params.type)) throw errors.badJson("This type is managed by the server");
-        await setAccountData(ctx.hs, s.userId, "", ctx.params.type, await ctx.json());
+        await setAccountData(ctx.hs, { userId: s.userId, type: ctx.params.type, content: await ctx.json() });
         return {};
       },
     }),
@@ -68,7 +60,7 @@ export function registerUserRoutes(r: Router) {
     procedure({
       handler: async (ctx) => {
         const s = await checkUser(ctx);
-        return getAccountData(ctx.hs, s.userId, "", ctx.params.type);
+        return readAccountData(ctx.hs, { userId: s.userId, type: ctx.params.type });
       },
     }),
   );
@@ -80,7 +72,7 @@ export function registerUserRoutes(r: Router) {
         const s = await checkUser(ctx);
         await checkRoom(ctx);
         if (SERVER_MANAGED_TYPES.includes(ctx.params.type)) throw errors.badJson("This type is managed by the server");
-        await setAccountData(ctx.hs, s.userId, ctx.params.roomId, ctx.params.type, await ctx.json());
+        await setAccountData(ctx.hs, { userId: s.userId, roomId: ctx.params.roomId, type: ctx.params.type, content: await ctx.json() });
         return {};
       },
     }),
@@ -92,7 +84,7 @@ export function registerUserRoutes(r: Router) {
       handler: async (ctx) => {
         const s = await checkUser(ctx);
         await checkRoom(ctx);
-        return getAccountData(ctx.hs, s.userId, ctx.params.roomId, ctx.params.type);
+        return readAccountData(ctx.hs, { userId: s.userId, roomId: ctx.params.roomId, type: ctx.params.type });
       },
     }),
   );
@@ -104,7 +96,7 @@ export function registerUserRoutes(r: Router) {
     procedure({
       handler: async (ctx) => {
         const s = await checkUser(ctx);
-        await setAccountData(ctx.hs, s.userId, "", ctx.params.type, {});
+        await setAccountData(ctx.hs, { userId: s.userId, type: ctx.params.type, content: {} });
         return {};
       },
     }),
@@ -114,7 +106,7 @@ export function registerUserRoutes(r: Router) {
     procedure({
       handler: async (ctx) => {
         const s = await checkUser(ctx);
-        await setAccountData(ctx.hs, s.userId, ctx.params.roomId, ctx.params.type, {});
+        await setAccountData(ctx.hs, { userId: s.userId, roomId: ctx.params.roomId, type: ctx.params.type, content: {} });
         return {};
       },
     }),
@@ -150,7 +142,7 @@ export function registerUserRoutes(r: Router) {
         if (body.order !== undefined && typeof body.order !== "number") throw errors.badJson("order must be a number");
         const tags = await readTags(ctx.hs, s.userId, ctx.params.roomId);
         tags[ctx.params.tag] = body;
-        await setAccountData(ctx.hs, s.userId, ctx.params.roomId, M.TAG, { tags });
+        await setAccountData(ctx.hs, { userId: s.userId, roomId: ctx.params.roomId, type: M.TAG, content: { tags } });
         return {};
       },
     }),
@@ -163,7 +155,7 @@ export function registerUserRoutes(r: Router) {
         const s = await checkUser(ctx);
         const tags = await readTags(ctx.hs, s.userId, ctx.params.roomId);
         delete tags[ctx.params.tag];
-        await setAccountData(ctx.hs, s.userId, ctx.params.roomId, M.TAG, { tags });
+        await setAccountData(ctx.hs, { userId: s.userId, roomId: ctx.params.roomId, type: M.TAG, content: { tags } });
         return {};
       },
     }),

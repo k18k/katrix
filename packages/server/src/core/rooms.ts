@@ -16,6 +16,9 @@ import { resolveState, type StateIds } from "#core/stateres.ts";
 import type { Homeserver } from "#homeserver.ts";
 import type { NewRow, RowOf } from "#storage/database.ts";
 import { LruCache } from "#core/lru.ts";
+import { createRoom } from "#core/createroom.ts";
+import type { MembershipService } from "#core/membership.ts";
+import { canPeek, filterVisible } from "#core/visibility.ts";
 
 const PARTIAL_REJECTION = "Partial state: ";
 
@@ -1193,6 +1196,53 @@ export class RoomService {
   // ---------------------------------------------------------------------------
   // Room lifecycle
   // ---------------------------------------------------------------------------
+
+  // https://github.com/k18k/katrix/issues/146: room creation, membership changes and history visibility have modules of
+  // their own (#131), and 0.4.1 removed the membership methods from here, which broke applications. These methods are how
+  // code that uses the library has always reached them, and stay for it.
+
+  /** Create a room for `sender` from a /createRoom request body; resolves to its `room_id` (and `room_alias`). */
+  createRoom(sender: string, body: Record<string, unknown>) {
+    return createRoom(this.hs, sender, body);
+  }
+
+  join(...args: Parameters<MembershipService["join"]>) {
+    return this.hs.membership.join(...args);
+  }
+
+  invite(...args: Parameters<MembershipService["invite"]>) {
+    return this.hs.membership.invite(...args);
+  }
+
+  setMembership(...args: Parameters<MembershipService["setMembership"]>) {
+    return this.hs.membership.setMembership(...args);
+  }
+
+  resolveRoom(idOrAlias: string) {
+    return this.hs.membership.resolveRoom(idOrAlias);
+  }
+
+  resolveRoomIdOrAlias(idOrAlias: string) {
+    return this.hs.membership.resolveRoomIdOrAlias(idOrAlias);
+  }
+
+  removeGuests(roomId: string) {
+    return this.hs.membership.removeGuests(roomId);
+  }
+
+  propagateProfile(userId: string) {
+    return this.hs.membership.propagateProfile(userId);
+  }
+
+  /** Filter events down to those `userId` may see according to history visibility. */
+  filterVisible(userId: string | null, roomId: string, events: StoredEvent[]) {
+    return filterVisible(this.hs, userId, roomId, events);
+  }
+
+  /** Whether the user may view the room's current state / history at all (`world_readable` or member). */
+  canPeek(roomId: string, userId: string) {
+    return canPeek(this.hs, roomId, userId);
+  }
 
   /** Record a room created on this server. */
   async register(room: { roomId: string; version: string; creator: string; isPublic: boolean }) {
