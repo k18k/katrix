@@ -3,6 +3,7 @@ import { decodeUtf8, encodeUtf8, isObject, type ToDeviceEvent } from "@katrix/sh
 import { ProtocolError, type OlmMessage } from "../protocol/protocol.ts";
 import type { Store, Transaction } from "../storage/store.ts";
 import { describeError, type Logger } from "../util/logger.ts";
+import { nestedRecord } from "../util/records.ts";
 import { loadAccount, olmSessionKey, saveAccount, type DeviceInfo, type OlmSessionRecord, type Pickler } from "./crypto-store.ts";
 import type { DeviceTracker } from "./devices.ts";
 import { OLM_ALGORITHM, verifyObject } from "./keys.ts";
@@ -99,8 +100,7 @@ export class OlmService {
     const missing: DeviceInfo[] = [];
     for (const d of devices) if (opts.force || (await this.sessions(this.store, d.curve25519)).length === 0) missing.push(d);
     if (missing.length === 0) return [];
-    const request: Record<string, Record<string, string>> = {};
-    for (const d of missing) (request[d.userId] ??= {})[d.deviceId] = "signed_curve25519";
+    const request = nestedRecord(missing.map((d) => [d.userId, d.deviceId, "signed_curve25519"] as const));
     const res = await this.api.endpoint(
       "POST /v3/keys/claim",
       {},
@@ -264,8 +264,9 @@ export class OlmService {
   /** PUT /sendToDevice, in chunks (large rooms can mean thousands of devices). */
   async sendToDevice(type: string, messages: Array<{ device: DeviceInfo; content: Record<string, unknown> }>, txnId: () => string) {
     for (let i = 0; i < messages.length; i += 250) {
-      const body: Record<string, Record<string, Record<string, unknown>>> = {};
-      for (const { device, content } of messages.slice(i, i + 250)) (body[device.userId] ??= {})[device.deviceId] = content;
+      const body = nestedRecord(
+        messages.slice(i, i + 250).map(({ device, content }) => [device.userId, device.deviceId, content] as const),
+      );
       await this.api.endpoint(
         "PUT /v3/sendToDevice/:eventType/:txnId",
         { eventType: type, txnId: txnId() },
