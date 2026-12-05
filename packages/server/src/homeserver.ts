@@ -92,7 +92,10 @@ export interface HomeserverOptions {
    * wait in the process instead of queueing their database reads ahead of everything else.
    */
   maxConcurrentSyncs?: number;
-  /** PoC: /sync reads per-user inboxes filled at write time (core/inbox.ts). */
+  /**
+   * Experimental, a proof of concept: /sync reads per-user inboxes filled at write time (core/inbox.ts). Off by default;
+   * incomplete (threads, leaves, restarts, clusters) and may change or go without notice.
+   */
   inbox?: boolean;
   /**
    * Enables `/preview_url`. Off by default because it makes the server fetch arbitrary URLs.
