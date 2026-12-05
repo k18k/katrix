@@ -1,3 +1,4 @@
+import type { Recipient } from "#core/inbox.ts";
 import { evaluatePushRules as evaluateRules, isObject, M, pushTweaks as tweaksOf, stringOrUndefined } from "@katrix/shared";
 import { getState, powerLevels, userLevel, type StateMap } from "#core/authrules.ts";
 import { splitStateKey, toClientEvent, type PDU } from "#core/events.ts";
@@ -48,6 +49,14 @@ export class PushService {
     const senderLevel = userLevel(pl, event.sender);
     const thread = threadIdOf(event);
     const notified: { userId: string; row: NewRow<"notifications">; tweaks: ReturnType<typeof tweaksOf> }[] = [];
+    // PoC: who gets the event in their inbox: the local members, and the local user a membership event is about.
+    const inbox = this.hs.config.inbox;
+    const recipients = new Map<string, Recipient>();
+    if (inbox) {
+      for (const u of joined) if (this.hs.isLocalUser(u)) recipients.set(u, { userId: u, notify: false, highlight: false });
+      const about = event.type === M.ROOM.MEMBER ? event.state_key : undefined;
+      if (about && this.hs.isLocalUser(about)) recipients.set(about, { userId: about, notify: false, highlight: false });
+    }
     for (const userId of members) {
       if (userId === event.sender || !this.hs.isLocalUser(userId)) continue;
       const rules = await readOnlyRules(this.hs, userId);
@@ -62,6 +71,7 @@ export class PushService {
       });
       if (!actions || !actions.includes("notify")) continue;
       const tweaks = tweaksOf(actions);
+      if (inbox) recipients.set(userId, { userId, notify: true, highlight: tweaks.highlight === true });
       notified.push({
         userId,
         tweaks,
@@ -77,19 +87,22 @@ export class PushService {
         },
       });
     }
+    // PoC: the inbox rows carry what the notification rows did (who is notified, the unread counts).
+    if (inbox) await this.hs.inbox.deliver(ev, [...recipients.values()]);
     if (notified.length === 0) return;
     // https://github.com/k18k/katrix/issues/27: each row was its own write, so a
     // message cost one commit per notified member (on SQLite, an fsync each on the main thread).
     // The rows of one event are written in one transaction, then pushed.
     // https://github.com/k18k/katrix/issues/39: and with multi-row statements,
     // not one per member, which made them the most frequent statement under load.
-    await this.hs.transaction((db) =>
-      upsertMany(
-        db,
-        "notifications",
-        notified.map((n) => n.row),
-      ),
-    );
+    if (!inbox)
+      await this.hs.transaction((db) =>
+        upsertMany(
+          db,
+          "notifications",
+          notified.map((n) => n.row),
+        ),
+      );
     // https://github.com/k18k/katrix/issues/31: one query for the pushers of
     // everyone notified, instead of one per member.
     const pushers = await this.hs.db.findMany("pushers", {

@@ -153,6 +153,15 @@ export const schema = {
     fields: { user_id: s, device_id: s, conn_id: s, pos: n, state: json<ConnectionState>(), updated_ts: n },
     primaryKey: ["user_id", "device_id", "conn_id"],
   },
+  // PoC: per-user inboxes (core/inbox.ts).
+  user_inbox_events: {
+    fields: { user_id: s, stream: n, room_id: s, event_id: s, notify: b, highlight: b, unread: n, unread_highlight: n },
+    primaryKey: ["user_id", "stream"],
+  },
+  user_inbox_states: {
+    fields: { user_id: s, room_id: s, type: s, state_key: s, event_id: s, stream: n },
+    primaryKey: ["user_id", "room_id", "type", "state_key"],
+  },
   current_state: {
     fields: { room_id: s, type: s, state_key: s, event_id: s },
     primaryKey: ["room_id", "type", "state_key"],
