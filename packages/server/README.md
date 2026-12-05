@@ -418,6 +418,12 @@ await hs.admin.linkSsoIdentity({ providerId: "my-idp", subject: person.id, userI
 await hs.admin.removePassword({ userId });
 ```
 
+What an application may rely on from one release to the next: the package's exports, and on the
+homeserver `ready`, `close()`, its events, `serverName`, and the methods of `auth`, `rooms` and `admin`.
+`hs.db` and `hs.streams` stay for applications that write rows themselves; prefer the functions above.
+Everything marked `@internal` in the types (the other services on the homeserver, the tables in
+`schema`) is the library's own wiring and may change in any release.
+
 `M` (exported from the package) holds the Matrix identifiers as one readonly object:
 `M.ROOM.MEMBER` is `"m.room.member"`, `M.LOGIN.PASSWORD` is `"m.login.password"`.
 `UNSTABLE` does the same for unstable and vendor identifiers:

@@ -16,6 +16,7 @@ const json = <T = unknown>(): JsonFieldDef<T> & { required?: never } => ({ type:
 const jsonOrNull = <T = unknown>(): JsonFieldDef<T> & { required: false } => ({ type: "json", required: false });
 const j = json();
 
+/** The homeserver's tables. @internal They change between releases (#147); adapters receive them through `migrate`. */
 export const schema = {
   users: {
     fields: {

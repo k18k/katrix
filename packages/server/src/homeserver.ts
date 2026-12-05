@@ -196,50 +196,84 @@ const STREAM_TABLES = [
   "memberships",
 ] as const;
 
+// https://github.com/k18k/katrix/issues/147: every service was public to applications, so none could change. What
+// applications may rely on is `serverName`, `ready`, `auth`, `rooms`, `admin`, the events and `close()`; `db` and `streams`
+// stay because applications on 0.4 write rows through them (`admin` has functions for that now). The fields marked
+// `@internal` are the library's own wiring and may change in any release.
 export class Homeserver extends EventEmitter {
   readonly serverName: string;
+  /** @internal */
   readonly config: ResolvedConfig;
+  /** The homeserver's tables. Kept for applications that read or write rows themselves; prefer `admin` and `rooms`. */
   readonly db: Database;
   /**
    * Where keys last changed, when this is the only instance on its database (no cluster
    * adapter): /sync skips the reads that would find nothing new (#51). Null in a cluster.
+   * @internal
    */
   readonly changes: ChangeTracker | null;
+  /** @internal */
   readonly media: MediaAdapter;
+  /** @internal */
   readonly userAuth: ResolvedUserAuth;
+  /** @internal */
   readonly logger: Logger;
+  /** @internal */
   readonly router = new Router();
+  /** @internal */
   readonly cluster: ClusterAdapter;
+  /** @internal */
   readonly instanceId: string;
+  /** Stream positions for rows written through `db`. Kept for the same applications; `admin.setAccountData` needs none. */
   readonly streams: StreamManager;
+  /** @internal */
   readonly notifier: Notifier;
   readonly auth: AuthService;
   readonly rooms: RoomService;
+  /** @internal */
   readonly membership: MembershipService;
+  /** @internal */
   readonly keys: KeyService;
+  /** @internal */
   readonly typing: TypingService;
+  /** @internal */
   readonly push: PushService;
+  /** @internal */
   readonly inbox: InboxService;
+  /** @internal */
   readonly rateLimits: RateLimits;
   readonly admin: AdminService;
+  /** @internal */
   readonly oauth: OAuthDelegation | null;
+  /** @internal */
   readonly oauthServer: OAuthServer | null;
+  /** @internal */
   readonly sso: SsoService | null;
+  /** @internal */
   readonly federation: FederationService;
+  /** @internal */
   readonly delayedEvents: DelayedEventService;
+  /** @internal */
   readonly audit: AuditService;
+  /** @internal */
   readonly settings: SettingsService;
+  /** @internal */
   readonly adminRoom: AdminRoomService | null;
+  /** @internal */
   readonly appservices: AppServiceService;
+  /** @internal */
   readonly partialState: PartialStateService;
+  /** @internal */
   readonly policyServers: PolicyServers;
+  /** @internal */
   readonly threepids: ThreepidService;
+  /** @internal */
   readonly identityServers: IdentityServers;
-  /** `fetch` for requests to addresses the operator configured (OAuth, SSO, application services). */
+  /** `fetch` for requests to addresses the operator configured (OAuth, SSO, application services). @internal */
   readonly fetch: typeof globalThis.fetch;
-  /** Which addresses requests to user- or remote-chosen destinations may reach (see `allowPrivateAddresses`). */
+  /** Which addresses requests to user- or remote-chosen destinations may reach (see `allowPrivateAddresses`). @internal */
   readonly addressPolicy: AddressPolicy;
-  /** `fetch` for user- or remote-chosen URLs: refuses private addresses unless allowed, never follows redirects. */
+  /** `fetch` for user- or remote-chosen URLs: refuses private addresses unless allowed, never follows redirects. @internal */
   readonly publicFetch: typeof globalThis.fetch;
   /** Resolves once storage is migrated and the server is ready to serve requests. */
   readonly ready: Promise<void>;

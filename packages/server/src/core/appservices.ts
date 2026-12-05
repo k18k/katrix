@@ -40,6 +40,7 @@ const compile = (ns: AppServiceNamespace[] = []) => ns.map((n) => ({ exclusive: 
 /**
  * Parse an application service registration file. Accepts JSON or the YAML subset
  * used by registration files (nested mappings and lists of mappings, scalars).
+ * @internal Applications load registrations with `loadAppServiceRegistrations` (#147).
  */
 export function parseAppServiceRegistration(text: string) {
   const trimmed = text.trim();
