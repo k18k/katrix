@@ -20,7 +20,7 @@
   },
   "devDependencies": {
     "@katrix/dev-idp": "*",
-    "@msecrets/cli": "github:k18k/msecrets#cli-v4.1.0",
+    "@msecrets/cli": "github:k18k/msecrets#cli-v6.0.1",
     "@types/pg": "8.23.1"
   }
 }
