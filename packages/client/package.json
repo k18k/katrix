@@ -52,14 +52,14 @@
   },
   "dependencies": {
     "@noble/ciphers": "2.4.0",
-    "@noble/curves": "2.4.0",
-    "@noble/hashes": "2.4.0"
+    "@noble/curves": "2.5.0",
+    "@noble/hashes": "2.5.0"
   },
   "devDependencies": {
     "@katrix/server": "*",
     "@katrix/shared": "*",
     "@matrix-org/matrix-sdk-crypto-nodejs": "0.7.0",
-    "fake-indexeddb": "6.2.8"
+    "fake-indexeddb": "6.2.9"
   },
   "engines": {
     "node": ">=22"
